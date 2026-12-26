@@ -1,6 +1,6 @@
 # Project Status — TassVE Modern
 
-Last updated: 2026-12-27 (M1.2 complete)
+Last updated: 2026-12-27 (Milestone 1 complete — M1.1–M1.3)
 
 ## Target Hardware Specifications
 
@@ -44,10 +44,10 @@ Last updated: 2026-12-27 (M1.2 complete)
   - **Note on ADB:** With `emulator-5554` not auto-discovered by ADB `33.0.3` alongside a USB device (`0123456789ABCDEF`), `adb connect 127.0.0.1:5555` attaches cleanly.
   - **Note on `/sdcard`:** `mmcblk0` (512 MiB) is detected by kernel (`goldfish_mmc`), though `df` did not show `/mnt/sdcard` auto-mounted by `vold` on this headless `r02` boot (revisit in M1.3).
 
-### M1.3 — Baseline Telemetry Capture (PENDING)
+### M1.3 — Baseline Telemetry Capture (COMPLETE — Milestone 1 COMPLETE)
 
-- [ ] **Gate:** Cold boot time, RAM, `/system` and `/data` usage, Dalvik heap limit, idle CPU, and framebuffer screenshot captured from the unmodified baseline AVD.
-- [ ] **Gate:** Baseline Metrics table below is fully populated and verified.
+- [x] **Gate:** Cold boot time (`39.2 s`), RAM (`MemTotal 341,560 kB` / `MemFree 146,240 kB` / `Cached 87,308 kB` / `Total PSS 129,410 kB`), `/system` (`161M/775M`), `/data` (`6M/174M`), `/cache` (`1M/64M`), `/mnt/sdcard` (`24K/509M`), `dalvik.vm.heapsize=64m`, idle CPU (`9%` in `top`), and validated `240x320` PNG screenshot captured from unmodified baseline AVD.
+- [x] **Gate:** Baseline Metrics table below populated, M2 interface spec documented in [docs/baseline_m1.md](docs/baseline_m1.md), and clean disk checkpoint `m1_clean` (`22.28 MB`) saved via `scripts/checkpoint_avd.ps1`.
 
 ### M2 — Material 3 Desktop Emulator Workbench (PENDING)
 
@@ -68,19 +68,19 @@ Last updated: 2026-12-27 (M1.2 complete)
 - [ ] **Gate:** Flashable package built from CM9 Beta 5.1 MTD base + verified patches; optional standalone Broadcom kernel tuned if needed.
 - [ ] **Gate:** Hardware validation checklist passed on real GT-S5570I device (keeping `..\backups\` untouched).
 
-## Baseline Metrics Table (To Be Filled in M1.3)
+## Baseline Metrics Table (Populated in M1.3)
 
 | Metric | Target / Cap | Baseline (M1.3) | Post-M3 | Notes |
 | --- | --- | --- | --- | --- |
-| Cold boot time (`sys.boot_completed=1`) | TBD | — | — | — |
-| Total / Usable RAM | ~270 MB | — | — | — |
-| Idle Used / Free RAM | TBD | — | — | — |
-| `/system` Used / Free | Fits MTD partition | — | — | — |
-| `/data` Used / Free | ~180 MB cap | — | — | — |
-| Dalvik Heap Limit (`dalvik.vm.heapsize`) | TBD | — | — | — |
-| Idle CPU Load | TBD | — | — | — |
-| Emulator Engine / Version | `28.0.25` (QEMU1) | — | — | — |
-| Baseline Screenshot Path | N/A | — | — | — |
+| Cold boot time (`sys.boot_completed=1`) | TBD | `39.2 s` | — | From `launch_emu.ps1` start (+`10 s` settle before metrics) |
+| Total / Usable RAM | ~270 MB (real HW) | `341,560 kB` (`333.55 MB`) | — | Emulator `28.0.25` `340 MB` floor; reserve `70 MB` headroom in M3/M4 |
+| Idle Used / Free RAM | TBD | `146,240 kB` free / `87,308 kB` cached (`129,410 kB` Total PSS) | — | `Buffers: 16 kB`; `free` cmd absent on API 15 |
+| `/system` Used / Free | Fits MTD partition | `161M` used / `614M` free (`775M` total) | — | `yaffs2` ro on `mtdblock0` |
+| `/data` Used / Free | ~180 MB cap | `6M` used / `168M` free (`174M` total) | — | `yaffs2` rw on `mtdblock1` (`disk.dataPartition.size=180M`) |
+| Dalvik Heap Limit (`dalvik.vm.heapsize`) | TBD | `64m` | — | `heapstartsize` / `heapgrowthlimit` unset |
+| Idle CPU Load | TBD | `9%` busy (`User 6%`, `System 3%`, `91%` idle) | — | From `top -n 1`; `/proc/stat` 1s delta at +10s was `67.59%` busy |
+| Emulator Engine / Version | `28.0.25` (QEMU1) | `28.0.25` (`-engine classic -gpu off`) | — | `127.0.0.1:5555` fallback; `fb0` RGB565 `240x640` virtual |
+| Baseline Screenshot Path | N/A | `..\artifacts\m1_baseline.png` | — | `35,029 bytes`, validated `240x320` PNG (ICS lockscreen) |
 
 ## Key Technical Decisions Log
 
@@ -91,3 +91,4 @@ Last updated: 2026-12-27 (M1.2 complete)
 | 2026-12-26 | **Strict ARMv6 + VFP binary gate** | BCM21553 does not support ARMv7 or NEON. Any native helper or library must pass instruction verification before packaging. |
 | 2026-12-26 | **Strict backup and binary isolation** | `..\backups\` is off-limits to protect stock NAND/EFS (`bml15.img`) and Nandroid dumps. Large artifacts stay outside Git in `..\artifacts\` (or user-approved alternate drive) or gitignored `tools/`. |
 | 2026-12-27 | **Direct Google ZIP assembly (bypass `sdkmanager`/JDK 26)** | Downloaded official `emulator-windows-5395263.zip`, `sys-img/android/sysimg_armv7a-15_r02.zip` (note: top-level path returned 404), and `android-15_r05.zip` directly into `..\artifacts\legacy-sdk\`. Copied host ADB `33.0.3` DLLs to keep one ADB version. Verified QEMU1 `-engine classic -gpu off -no-window` boots to Launcher in `42s`. |
+| 2026-12-27 | **Disk checkpoints over QEMU1 live snapshots + `fb0` RGB565 spec** | Console `avd snapshot list` returned `KO: No available block device supports snapshots` on QEMU1. Adopted offline SHA256-verified checkpoints (`scripts/checkpoint_avd.ps1`, baseline `m1_clean` `22.28 MB`). Confirmed `/dev/graphics/fb0` is RGB565 `16 bpp`, `stride=480`, `virtual_size=240,640`, `pan=0,320`, `153,600 bytes/frame` (~`105 ms` via `dd`). |

@@ -24,10 +24,55 @@ function Get-IsolatedEmulatorProcesses {
     }
 }
 
+function Send-ConsoleKill {
+    param([int]$ConsolePort)
+    $tokenPath = Join-Path $env:USERPROFILE '.emulator_console_auth_token'
+    $client = $null
+    try {
+        $client = New-Object System.Net.Sockets.TcpClient
+        $ar = $client.BeginConnect('127.0.0.1', $ConsolePort, $null, $null)
+        if (-not $ar.AsyncWaitHandle.WaitOne(1500, $false)) { return $false }
+        $client.EndConnect($ar)
+        $stream = $client.GetStream()
+        $stream.ReadTimeout = 2000
+        $stream.WriteTimeout = 2000
+        $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::ASCII)
+        $writer = New-Object System.IO.StreamWriter($stream, [System.Text.Encoding]::ASCII)
+        $writer.AutoFlush = $true
+
+        $banner = ''
+        while ($true) {
+            try {
+                $line = $reader.ReadLine()
+                if ($null -eq $line) { break }
+                $banner += "$line`n"
+                if ($line -eq 'OK' -or $line -like '*Authentication required*') { break }
+            } catch { break }
+        }
+        if ($banner -like '*Authentication required*' -and (Test-Path $tokenPath)) {
+            $token = (Get-Content -Path $tokenPath -Raw).Trim()
+            if ($token) {
+                $writer.WriteLine("auth $token")
+                $null = $reader.ReadLine()
+            }
+        }
+        $writer.WriteLine('kill')
+        try { $null = $reader.ReadLine() } catch {}
+        return $true
+    } catch {
+        return $false
+    } finally {
+        if ($client) { $client.Close() }
+    }
+}
+
+$ErrorActionPreference = 'Continue'
 $adbList = (& $AdbExe devices 2>$null | Out-String)
 if ($adbList -match [regex]::Escape($Serial)) {
     Write-Output "Sending emu kill to $Serial..."
     & $AdbExe -s $Serial emu kill 2>&1 | ForEach-Object { Write-Output $_ }
+} elseif (Send-ConsoleKill -ConsolePort $Port) {
+    Write-Output "Sent authenticated console kill to 127.0.0.1:$Port..."
 } elseif ($adbList -match [regex]::Escape($TcpSerial)) {
     Write-Output "Sending emu kill to $TcpSerial..."
     & $AdbExe -s $TcpSerial emu kill 2>&1 | ForEach-Object { Write-Output $_ }

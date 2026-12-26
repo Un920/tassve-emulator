@@ -16,7 +16,7 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
 ## 2. Host Environment Audit (Read-Only, 2026-12-26)
 
 - **OS:** Windows 10 (`10.0.19045`)
-- **Workspace drive (`C:\`):** **11.79 GB free** after M1.2 setup (user freed space; total `..\artifacts\` usage is **1,574.17 MB / 1.537 GB**, under the `2.5 GB` budget).
+- **Workspace drive (`C:\`):** **12.09 GB free** after M1.3 setup and `m1_clean` checkpoint (total `..\artifacts\` usage is **1,599.37 MB / 1.562 GB**, under the `2.5 GB` budget).
 - **Other host drives:**
   - `F:\` — `909.64 GB` free / `931.51 GB` total
   - `I:\` — `27.93 GB` free / `28.9 GB` total
@@ -69,8 +69,26 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
   - `mmcblk0` (`512 MiB`) is detected by kernel, but `df` did not show `/mnt/sdcard` mounted automatically on this headless `r02` boot.
   - Host `adb` calls inside scripts with `$ErrorActionPreference = 'Stop'` fail on stderr messages like `device not found`; use `Continue` when polling ADB.
 
-## 5. Exact Next Atomic Step (M1.3)
+## 5. Scripts Inventory & Completed in M1.3
 
-1. Run `.\scripts\launch_emu.ps1`, attach via `adb connect 127.0.0.1:5555` if `emulator-5554` is not auto-listed, and capture unmodified baseline telemetry (cold boot time, RAM, `/system` and `/data` usage, `dalvik.vm.heapsize`, idle CPU, and `/mnt/sdcard` mount state).
-2. Capture a clean baseline framebuffer screenshot (`240x320`) and save a clean baseline AVD snapshot before any M3 modifications.
-3. Populate the Baseline Metrics table in `PROJECT_STATUS.md` and update `HANDOFF.md`.
+### Available Scripts (`scripts/`)
+- `scripts/launch_emu.ps1` (`[-Gui] [-WipeData] [-Port 5554]`) — starts isolated QEMU1 emulator with process-local env vars, cleans stale `.lock` files when stopped, starts isolated ADB server, logs boot timestamp to `..\artifacts\emu_launch_time.txt` and stdout/stderr to `..\artifacts\emu_boot.log`.
+- `scripts/stop_emu.ps1` (`[-Port 5554] [-TimeoutSeconds 20]`) — stops gracefully via `adb -s emulator-<port> emu kill` or authenticated TCP console `kill` on port `5554`, falls back to terminating only isolated `legacy-sdk\emulator\` processes, and disconnects `127.0.0.1:<port+1>`.
+- `scripts/capture_baseline.ps1` (`[-Port 5554] [-BootTimeoutSeconds 240] [-SettleSeconds 10] [-OutDir <path>]`) — resolves serial once (`emulator-<port>` or `127.0.0.1:<port+1>`), captures cold boot time, `/proc/meminfo`, `dumpsys meminfo`, `/proc/stat`, `top`, `ps`, `df`, `mount`, `dumpsys window`, and pulls+validates `240x320` PNG screenshot via `/sdcard/` (never `exec-out`).
+- `scripts/checkpoint_avd.ps1` (`-Action save|restore|list [-Name m1_clean] [-Force]`) — offline SHA256-verified backup/restore of `userdata-qemu.img` and `cache.img` under `..\artifacts\checkpoints\<Name>\` (refuses to run while emulator is active).
+
+### Key M1.3 Results (full report: [docs/baseline_m1.md](docs/baseline_m1.md))
+- **Baseline:** Cold boot `39.2 s`, `MemTotal 341,560 kB` (Emulator `28.0.25` `340 MB` floor — treat extra `70 MB` as reserved GPU headroom vs real `270 MB` GT-S5570I), `MemFree 146,240 kB`, `Cached 87,308 kB`, `Total PSS 129,410 kB`, `dalvik.vm.heapsize=64m`, idle CPU `9%` (`top`), `/system 161M/775M`, `/data 6M/174M`, `/cache 1M/64M`, `/mnt/sdcard 24K/509M` (auto-mounted by `vold` after settle).
+- **Screenshot:** `..\artifacts\m1_baseline.png` (`35,029 bytes`, validated `240x320` RGB PNG).
+- **M2 Interface Spec:**
+  - **ADB serial:** Even with the physical phone unplugged, `emulator-5554` was not auto-listed; always keep `127.0.0.1:<port+1>` fallback and pass `-s <serial>` to every `adb` command.
+  - **Framebuffer (`/dev/graphics/fb0`):** `16 bpp` RGB565, `stride=480`, `virtual_size=240,640` (double-buffered; read `pan` y-offset `0` or `320`), `153,600 bytes/frame`, ~`101–111 ms/frame` via `dd`.
+  - **Input:** `/dev/input/event0` (`qwerty2`, `ABS_X 0..239`, `ABS_Y 0..319`, `ABS_Z 0..1`). `input keyevent 82` verified (`1,243 ms`). Keycodes: Power `26`, Vol+ `24`, Vol- `25`, Menu `82`, Home `3`, Back `4`.
+  - **Console port `5554`:** Requires auth using `%USERPROFILE%\.emulator_console_auth_token` (never log/commit token). `help`, `avd name`, `avd status`, `event types`, `kill` all work cleanly.
+  - **Snapshots vs Checkpoints:** Live QEMU1 `avd snapshot` is unsupported (`KO: No available block device supports snapshots`). Saved clean offline checkpoint `m1_clean` (`22.28 MB`) via `scripts/checkpoint_avd.ps1`.
+
+## 6. Exact Next Atomic Step (M2.1)
+
+1. Scaffold the Flutter Material 3 desktop workbench inside `emulator-ui/` (Windows desktop target; Flutter `3.50.3` already installed).
+2. Implement the process/ADB/console control plane (launching/stopping `scripts/launch_emu.ps1` and `scripts/stop_emu.ps1`, resolving `emulator-5554` vs `127.0.0.1:5555`, reading `~/.emulator_console_auth_token` in memory for `kill`/events, and invoking `scripts/checkpoint_avd.ps1`).
+3. Do **not** touch `..\backups\`, `..\artifacts\downloads\`, or `C:\Users\Un9\AppData\Local\Android\Sdk`.

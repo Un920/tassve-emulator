@@ -32,8 +32,26 @@ if (Test-Path $PlatformToolsDir) {
     $env:PATH = "$PlatformToolsDir;$env:PATH"
 }
 
+$AvdDir = Join-Path $AvdHome "$AvdName.avd"
+$EmuDir = Join-Path $SdkRoot 'emulator'
+$LaunchTimeFile = Join-Path $ArtifactsDir 'emu_launch_time.txt'
+
+$existingEmu = Get-CimInstance Win32_Process | Where-Object {
+    $_.ExecutablePath -and $_.ExecutablePath.StartsWith($EmuDir, [System.StringComparison]::OrdinalIgnoreCase)
+}
+if ($existingEmu) {
+    Write-Warning "Isolated emulator process already running (PID: $($existingEmu.ProcessId -join ', ')). Run scripts\stop_emu.ps1 -Port $Port first."
+    exit 1
+}
+
+# Remove stale lock files left behind only when no isolated emulator process is running.
+Get-ChildItem -Path $AvdDir -Filter '*.lock' -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
 if (Test-Path $AdbExe) {
+    $ErrorActionPreference = 'Continue'
+    & $AdbExe start-server 2>$null | Out-Null
     $existing = & $AdbExe devices 2>$null | Select-String -SimpleMatch $Serial
+    $ErrorActionPreference = 'Stop'
     if ($existing) {
         Write-Warning "$Serial is already listed in adb devices. Run scripts\stop_emu.ps1 -Port $Port first."
         exit 1
@@ -67,6 +85,7 @@ $quotedArgs = ($emuArgs | ForEach-Object {
     if ($s -match '\s') { "`"$s`"" } else { $s }
 }) -join ' '
 
+[System.IO.File]::WriteAllText($LaunchTimeFile, (Get-Date).ToUniversalTime().ToString('o'), (New-Object System.Text.UTF8Encoding $false))
 $cmdLine = "`"`"$EmulatorExe`" $quotedArgs > `"$LogFile`" 2>&1`""
 $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', $cmdLine) -WindowStyle Hidden -PassThru
 
