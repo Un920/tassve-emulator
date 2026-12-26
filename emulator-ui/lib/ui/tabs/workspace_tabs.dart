@@ -92,6 +92,36 @@ class _CardIconBadge extends StatelessWidget {
   }
 }
 
+/// Exact shared geometry for the 270-degree radial arc gauges.
+class RadialGaugeGeometry {
+  const RadialGaugeGeometry._();
+
+  /// 135° (0.75 * pi) clockwise start angle.
+  static const double startAngle = math.pi * 0.75;
+
+  /// 270° (1.50 * pi) total clockwise sweep.
+  static const double totalSweep = math.pi * 1.5;
+
+  static const double ramTotalMb = 340.0;
+  static const double ramHardwareCapMb = 270.0;
+  static const double ramCapFraction = ramHardwareCapMb / ramTotalMb;
+
+  /// Angle where a normalized [fraction] (0..1) falls along the gauge arc.
+  static double angleForFraction(double fraction) {
+    return startAngle + (totalSweep * fraction.clamp(0.0, 1.0));
+  }
+
+  /// Exact angle for the 270 MB GT-S5570I hardware cap on the 340 MB scale.
+  static double get ramCapAngle => angleForFraction(ramCapFraction);
+
+  /// Exact start angle of the orange reserved zone (270 MB -> 340 MB).
+  static double get ramReservedStartAngle => ramCapAngle;
+
+  /// Exact sweep angle of the orange reserved zone (270 MB -> 340 MB).
+  static double get ramReservedSweep =>
+      (startAngle + totalSweep) - ramReservedStartAngle;
+}
+
 /// Custom-painted radial arc gauge for CPU load and RAM budget cards.
 class _RadialArcGauge extends StatelessWidget {
   const _RadialArcGauge({
@@ -100,7 +130,6 @@ class _RadialArcGauge extends StatelessWidget {
     required this.centerSublabel,
     this.secondaryMarker,
     this.secondaryColor,
-    this.size = 112,
   });
 
   final double value;
@@ -108,7 +137,6 @@ class _RadialArcGauge extends StatelessWidget {
   final String centerSublabel;
   final double? secondaryMarker;
   final Color? secondaryColor;
-  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -116,49 +144,68 @@ class _RadialArcGauge extends StatelessWidget {
     final scheme = theme.colorScheme;
     final clamped = value.clamp(0.0, 1.0);
 
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: clamped),
-      duration: const Duration(milliseconds: 700),
-      curve: Curves.easeOutCubic,
-      builder: (context, animatedValue, _) {
-        return SizedBox(
-          width: size,
-          height: size,
-          child: CustomPaint(
-            painter: _RadialArcGaugePainter(
-              value: animatedValue,
-              trackColor: scheme.primary.withValues(alpha: 0.14),
-              activeColor: scheme.primary,
-              glowColor: scheme.primary.withValues(alpha: 0.35),
-              secondaryMarker: secondaryMarker,
-              secondaryColor: secondaryColor ?? scheme.tertiary,
-            ),
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      centerLabel,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: scheme.onSurface,
-                        height: 1.05,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final rawSize = math.min(constraints.maxWidth, constraints.maxHeight);
+        final diameter = rawSize.clamp(96.0, 196.0);
+        final strokeWidth = (diameter * 0.088).clamp(11.0, 15.0);
+        final innerDiameter = diameter - (strokeWidth * 2) - 8;
+        final textBoxSize = innerDiameter * 0.72;
+
+        return Center(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: clamped),
+            duration: const Duration(milliseconds: 700),
+            curve: Curves.easeOutCubic,
+            builder: (context, animatedValue, _) {
+              return SizedBox(
+                width: diameter,
+                height: diameter,
+                child: CustomPaint(
+                  painter: _RadialArcGaugePainter(
+                    value: animatedValue,
+                    strokeWidth: strokeWidth,
+                    trackColor: scheme.primary.withValues(alpha: 0.14),
+                    activeColor: scheme.primary,
+                    glowColor: scheme.primary.withValues(alpha: 0.35),
+                    secondaryMarker: secondaryMarker,
+                    secondaryColor: secondaryColor ?? scheme.tertiary,
+                  ),
+                  child: Center(
+                    child: SizedBox(
+                      width: textBoxSize,
+                      height: textBoxSize,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              centerLabel,
+                              style: theme.textTheme.headlineMedium?.copyWith(
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                                color: scheme.onSurface,
+                                height: 1.05,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              centerSublabel,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontSize: 12.5,
+                                color: scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      centerSublabel,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         );
       },
@@ -169,6 +216,7 @@ class _RadialArcGauge extends StatelessWidget {
 class _RadialArcGaugePainter extends CustomPainter {
   const _RadialArcGaugePainter({
     required this.value,
+    required this.strokeWidth,
     required this.trackColor,
     required this.activeColor,
     required this.glowColor,
@@ -177,20 +225,25 @@ class _RadialArcGaugePainter extends CustomPainter {
   });
 
   final double value;
+  final double strokeWidth;
   final Color trackColor;
   final Color activeColor;
   final Color glowColor;
   final double? secondaryMarker;
   final Color secondaryColor;
 
-  static const double _startAngle = math.pi * 0.78;
-  static const double _sweepTotal = math.pi * 1.44;
-
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final strokeWidth = size.width * 0.095;
-    final radius = (math.min(size.width, size.height) - strokeWidth) / 2 - 2;
+    const startAngle = RadialGaugeGeometry.startAngle;
+    const sweepTotal = RadialGaugeGeometry.totalSweep;
+    const endAngle = startAngle + sweepTotal;
+
+    // Reserve outer margin so the outward ceiling tick never clips.
+    const outwardTickExtension = 6.0;
+    final radius =
+        (math.min(size.width, size.height) - strokeWidth) / 2 -
+        outwardTickExtension;
     final rect = Rect.fromCircle(center: center, radius: radius);
 
     final trackPaint = Paint()
@@ -198,30 +251,50 @@ class _RadialArcGaugePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round;
-    canvas.drawArc(rect, _startAngle, _sweepTotal, false, trackPaint);
+    canvas.drawArc(rect, startAngle, sweepTotal, false, trackPaint);
 
     final marker = secondaryMarker;
     if (marker != null) {
-      final mStart = _startAngle + (_sweepTotal * marker.clamp(0.0, 1.0));
-      final mSweep = _sweepTotal * (1.0 - marker.clamp(0.0, 1.0));
+      final capAngle = RadialGaugeGeometry.angleForFraction(marker);
+      final reservedSweep = endAngle - capAngle;
+
+      // Draw reserved zone with StrokeCap.butt so its leading edge terminates
+      // cleanly right on capAngle with zero round-cap overhang.
       final reservePaint = Paint()
-        ..color = secondaryColor.withValues(alpha: 0.42)
+        ..color = secondaryColor.withValues(alpha: 0.48)
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth
-        ..strokeCap = StrokeCap.round;
-      canvas.drawArc(rect, mStart, mSweep, false, reservePaint);
+        ..strokeCap = StrokeCap.butt;
+      canvas.drawArc(rect, capAngle, reservedSweep, false, reservePaint);
 
+      // Cap only the outer terminal end with a matching circle.
+      final endCapCenter = Offset(
+        center.dx + radius * math.cos(endAngle),
+        center.dy + radius * math.sin(endAngle),
+      );
+      canvas.drawCircle(
+        endCapCenter,
+        strokeWidth / 2,
+        Paint()..color = secondaryColor.withValues(alpha: 0.48),
+      );
+
+      // Radial ceiling tick along the exact capAngle, extending flush from the
+      // inner ring edge outward past the ring (never inward toward center text).
       final tickInner = Offset(
-        center.dx + (radius - strokeWidth * 0.72) * math.cos(mStart),
-        center.dy + (radius - strokeWidth * 0.72) * math.sin(mStart),
+        center.dx + (radius - strokeWidth * 0.5) * math.cos(capAngle),
+        center.dy + (radius - strokeWidth * 0.5) * math.sin(capAngle),
       );
       final tickOuter = Offset(
-        center.dx + (radius + strokeWidth * 0.72) * math.cos(mStart),
-        center.dy + (radius + strokeWidth * 0.72) * math.sin(mStart),
+        center.dx +
+            (radius + strokeWidth * 0.5 + outwardTickExtension) *
+                math.cos(capAngle),
+        center.dy +
+            (radius + strokeWidth * 0.5 + outwardTickExtension) *
+                math.sin(capAngle),
       );
       final tickPaint = Paint()
         ..color = secondaryColor
-        ..strokeWidth = 2.0
+        ..strokeWidth = 2.5
         ..strokeCap = StrokeCap.round;
       canvas.drawLine(tickInner, tickOuter, tickPaint);
     }
@@ -233,20 +306,21 @@ class _RadialArcGaugePainter extends CustomPainter {
         ..strokeWidth = strokeWidth + 4
         ..strokeCap = StrokeCap.round
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
-      canvas.drawArc(rect, _startAngle, _sweepTotal * value, false, glowPaint);
+      canvas.drawArc(rect, startAngle, sweepTotal * value, false, glowPaint);
 
       final activePaint = Paint()
         ..color = activeColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth
         ..strokeCap = StrokeCap.round;
-      canvas.drawArc(rect, _startAngle, _sweepTotal * value, false, activePaint);
+      canvas.drawArc(rect, startAngle, sweepTotal * value, false, activePaint);
     }
   }
 
   @override
   bool shouldRepaint(covariant _RadialArcGaugePainter oldDelegate) {
     return oldDelegate.value != value ||
+        oldDelegate.strokeWidth != strokeWidth ||
         oldDelegate.activeColor != activeColor ||
         oldDelegate.trackColor != trackColor ||
         oldDelegate.secondaryMarker != secondaryMarker ||
@@ -262,22 +336,27 @@ class _SpecChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.75),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(
-          color: scheme.primary.withValues(alpha: 0.22),
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: scheme.primary.withValues(alpha: 0.24),
+          ),
         ),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 10,
-          fontFamily: 'Consolas',
-          fontWeight: FontWeight.w600,
-          color: scheme.onSurface,
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontFamily: 'Consolas',
+            fontWeight: FontWeight.w600,
+            color: scheme.onSurface,
+          ),
         ),
       ),
     );
@@ -301,10 +380,10 @@ class _BreakdownPill extends StatelessWidget {
     final scheme = theme.colorScheme;
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerLowest.withValues(alpha: 0.75),
-          borderRadius: BorderRadius.circular(8),
+          color: scheme.surfaceContainerLowest.withValues(alpha: 0.8),
+          borderRadius: BorderRadius.circular(9),
           border: Border.all(
             color: scheme.outlineVariant.withValues(alpha: 0.35),
           ),
@@ -314,21 +393,21 @@ class _BreakdownPill extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 6,
-              height: 6,
+              width: 7,
+              height: 7,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: dotColor,
               ),
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: 5),
             Flexible(
               child: Text(
                 '$label $value',
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
+                style: theme.textTheme.labelMedium?.copyWith(
                   fontFamily: 'Consolas',
-                  fontSize: 10,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -370,7 +449,7 @@ class DashboardTab extends StatelessWidget {
                   children: [
                     // Top row: CPU Load + RAM Budget
                     const Expanded(
-                      flex: 56,
+                      flex: 58,
                       child: Row(
                         children: [
                           Expanded(child: _CpuLoadCard()),
@@ -382,7 +461,7 @@ class DashboardTab extends StatelessWidget {
                     const SizedBox(height: 12),
                     // Bottom row: Storage Partitions + Active Session
                     Expanded(
-                      flex: 44,
+                      flex: 42,
                       child: Row(
                         children: [
                           const Expanded(child: _StorageCard()),
@@ -440,28 +519,27 @@ class _CpuLoadCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             const Expanded(
-              child: Center(
-                child: _RadialArcGauge(
-                  value: 0.09,
-                  centerLabel: '9%',
-                  centerSublabel: 'busy • 91% idle',
-                  size: 110,
-                ),
+              child: _RadialArcGauge(
+                value: 0.09,
+                centerLabel: '9%',
+                centerSublabel: 'busy • 91% idle',
               ),
             ),
-            const Wrap(
-              spacing: 5,
-              runSpacing: 5,
+            const SizedBox(height: 6),
+            const Row(
               children: [
                 _SpecChip('BCM21553'),
+                SizedBox(width: 5),
                 _SpecChip('ARMv6'),
+                SizedBox(width: 5),
                 _SpecChip('1 Core'),
+                SizedBox(width: 5),
                 _SpecChip('832 MHz'),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 7),
             Row(
               children: [
                 _BreakdownPill(
@@ -483,34 +561,35 @@ class _CpuLoadCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            // Reserved mini sparkline strip for M2.3
+            const SizedBox(height: 7),
+            // Reserved mini sparkline strip for M2.3 (same height as RAM note)
             Container(
-              height: 22,
+              height: 28,
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
                 color: scheme.surfaceContainerLowest.withValues(alpha: 0.8),
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
-                  color: scheme.primary.withValues(alpha: 0.2),
+                  color: scheme.primary.withValues(alpha: 0.22),
                 ),
               ),
               child: Row(
                 children: [
                   Icon(
                     Icons.show_chart,
-                    size: 13,
-                    color: scheme.primary.withValues(alpha: 0.8),
+                    size: 14,
+                    color: scheme.primary,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'M2.3 /proc/stat sparkline',
+                      'M2.3 /proc/stat live sparkline',
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontFamily: 'Consolas',
-                        fontSize: 10,
+                        fontSize: 11,
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
@@ -560,19 +639,27 @@ class _RamBudgetCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             const Expanded(
-              child: Center(
-                child: _RadialArcGauge(
-                  value: 126 / 340,
-                  centerLabel: '126 MB',
-                  centerSublabel: 'PSS / 270 cap',
-                  secondaryMarker: 270 / 340,
-                  secondaryColor: amberReserve,
-                  size: 110,
-                ),
+              child: _RadialArcGauge(
+                value: 126 / RadialGaugeGeometry.ramTotalMb,
+                centerLabel: '126 MB',
+                centerSublabel: 'PSS / 270 cap',
+                secondaryMarker: RadialGaugeGeometry.ramCapFraction,
+                secondaryColor: amberReserve,
               ),
             ),
+            const SizedBox(height: 6),
+            const Row(
+              children: [
+                _SpecChip('QEMU 340M'),
+                SizedBox(width: 5),
+                _SpecChip('HW 270M'),
+                SizedBox(width: 5),
+                _SpecChip('Rsv 70M'),
+              ],
+            ),
+            const SizedBox(height: 7),
             Row(
               children: [
                 _BreakdownPill(
@@ -594,16 +681,17 @@ class _RamBudgetCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 7),
+            // Concise single-line strip matching CPU sparkline strip height
             Container(
-              height: 44,
+              height: 28,
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
                 color: amberReserve.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(8),
                 border: Border.all(
-                  color: amberReserve.withValues(alpha: 0.35),
+                  color: amberReserve.withValues(alpha: 0.38),
                 ),
               ),
               child: Row(
@@ -613,17 +701,16 @@ class _RamBudgetCard extends StatelessWidget {
                     size: 14,
                     color: amberReserve,
                   ),
-                  const SizedBox(width: 7),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '70 MB marker = QEMU1 340 MB floor vs 270 MB '
-                      'GT-S5570I real hardware cap.',
-                      maxLines: 2,
+                      '70M GPU reserve = 340M floor − 270M cap',
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelSmall?.copyWith(
-                        fontSize: 10,
+                        fontFamily: 'Consolas',
+                        fontSize: 11,
                         color: scheme.onSurface,
-                        height: 1.25,
                       ),
                     ),
                   ),
@@ -646,7 +733,7 @@ class _StorageCard extends StatelessWidget {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -669,22 +756,22 @@ class _StorageCard extends StatelessWidget {
                 children: [
                   _StorageRow(
                     mount: '/system',
-                    usage: '161M / 775M',
+                    usage: '161M / 775M  (21%)',
                     fraction: 161 / 775,
                   ),
                   _StorageRow(
-                    mount: '/data (~180M cap)',
-                    usage: '6M / 174M',
+                    mount: '/data',
+                    usage: '6M / 174M  (3%)',
                     fraction: 6 / 174,
                   ),
                   _StorageRow(
                     mount: '/cache',
-                    usage: '1M / 64M',
+                    usage: '1M / 64M  (2%)',
                     fraction: 1 / 64,
                   ),
                   _StorageRow(
                     mount: '/mnt/sdcard',
-                    usage: '24K / 509M',
+                    usage: '24K / 509M  (<1%)',
                     fraction: 0.015,
                   ),
                 ],
@@ -702,9 +789,28 @@ class _ActiveSessionCard extends StatelessWidget {
 
   final EmulatorProcessService emulatorService;
 
+  Color _statusPillColor(BuildContext context, EmulatorState state) {
+    final scheme = Theme.of(context).colorScheme;
+    switch (state) {
+      case EmulatorState.running:
+        return const Color(0xFF10B981);
+      case EmulatorState.starting:
+      case EmulatorState.booting:
+        return const Color(0xFFF59E0B);
+      case EmulatorState.error:
+        return scheme.error;
+      case EmulatorState.stopped:
+      case EmulatorState.stopping:
+        return scheme.outline;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final state = emulatorService.state;
+    final statusColor = _statusPillColor(context, state);
     final bootDuration = emulatorService.lastBootDuration;
     final bootText = bootDuration == null
         ? '39.2 s (M1.3)'
@@ -712,7 +818,7 @@ class _ActiveSessionCard extends StatelessWidget {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -733,23 +839,67 @@ class _ActiveSessionCard extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  _KeyValueLine(
-                    label: 'State',
-                    value: emulatorService.state.label,
-                    highlight: true,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'State',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 13,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: statusColor.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Text(
+                          state.label,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: statusColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Divider(
+                    height: 1,
+                    color: scheme.outlineVariant.withValues(alpha: 0.35),
                   ),
                   _KeyValueLine(
                     label: 'ADB Serial',
                     value: emulatorService.activeSerial,
+                  ),
+                  Divider(
+                    height: 1,
+                    color: scheme.outlineVariant.withValues(alpha: 0.35),
                   ),
                   _KeyValueLine(
                     label: 'QEMU Console',
                     value: '127.0.0.1:${emulatorService.consolePort} '
                         '(${emulatorService.isConsoleReachable ? 'Online' : 'Idle'})',
                   ),
+                  Divider(
+                    height: 1,
+                    color: scheme.outlineVariant.withValues(alpha: 0.35),
+                  ),
                   _KeyValueLine(
                     label: 'Last Boot',
                     value: bootText,
+                  ),
+                  Divider(
+                    height: 1,
+                    color: scheme.outlineVariant.withValues(alpha: 0.35),
                   ),
                   const _KeyValueLine(
                     label: 'Display Spec',
@@ -1173,33 +1323,34 @@ class _StorageRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Flexible(
-              child: Text(
-                mount,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontFamily: 'Consolas',
-                  fontWeight: FontWeight.w600,
-                ),
+            Text(
+              mount,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 13.5,
+                fontFamily: 'Consolas',
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
               ),
             ),
-            const SizedBox(width: 8),
             Text(
               usage,
-              style: theme.textTheme.labelSmall?.copyWith(
+              textAlign: TextAlign.right,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 13,
                 color: scheme.onSurfaceVariant,
                 fontFamily: 'Consolas',
               ),
             ),
           ],
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 5),
         ClipRRect(
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(8),
           child: LinearProgressIndicator(
             value: fraction,
-            minHeight: 7,
+            minHeight: 10,
           ),
         ),
       ],
@@ -1211,12 +1362,10 @@ class _KeyValueLine extends StatelessWidget {
   const _KeyValueLine({
     required this.label,
     required this.value,
-    this.highlight = false,
   });
 
   final String label;
   final String value;
-  final bool highlight;
 
   @override
   Widget build(BuildContext context) {
@@ -1224,24 +1373,26 @@ class _KeyValueLine extends StatelessWidget {
     final scheme = theme.colorScheme;
 
     return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        SizedBox(
-          width: 96,
-          child: Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
+        Text(
+          label,
+          style: theme.textTheme.bodySmall?.copyWith(
+            fontSize: 13,
+            color: scheme.onSurfaceVariant,
           ),
         ),
-        Expanded(
+        const SizedBox(width: 12),
+        Flexible(
           child: Text(
             value,
+            textAlign: TextAlign.right,
             overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelSmall?.copyWith(
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 13,
               fontFamily: 'Consolas',
               fontWeight: FontWeight.w600,
-              color: highlight ? scheme.primary : scheme.onSurface,
+              color: scheme.onSurface,
             ),
           ),
         ),
