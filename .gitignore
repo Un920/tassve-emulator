@@ -46,6 +46,17 @@ build/
 out/
 dist/
 
+# Flutter / Dart build outputs and caches
+emulator-ui/build/
+emulator-ui/.dart_tool/
+emulator-ui/windows/flutter/ephemeral/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+*.pub-cache*
+.pub-cache/
+
 # Local caches, OS junk, and tool indexes
 .codegraph/
 .projectmem/

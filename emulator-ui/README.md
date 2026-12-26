@@ -1,15 +1,25 @@
-# Emulator UI Workbench (M2 Placeholder)
+# TassVE Workbench (`emulator-ui`)
 
-This directory will house the Material 3 desktop emulator workbench introduced in **Milestone M2**.
+Material 3 Windows desktop workbench for the Samsung Galaxy Mini Plus (`GT-S5570I` / `tassve`) Android 4.0.4 (API 15) emulator.
 
-## Planned Capabilities
+## Run
 
-- Live framebuffer screen view matching the GT-S5570I display (`240x320` @ `120 dpi`, LDPI).
-- Virtual hardware buttons (Home, Menu, Back, Search, Power, Volume Up/Down).
-- Live telemetry panels (RAM, CPU, `/system` and `/data` storage).
-- Integrated `logcat` viewer with filtering.
-- Fast emulator snapshot save/restore controls.
+From `emulator-ui/`:
 
-## Host Tooling Note
+```powershell
+flutter run -d windows
+```
 
-Flutter `3.50.3` (stable) and Python `3.13.5` are already installed on the Windows host and available for M2 implementation. See [HANDOFF.md](../HANDOFF.md) for exact paths and versions.
+## Verify
+
+```powershell
+flutter analyze
+flutter test
+flutter build windows --debug
+```
+
+## Milestone Scope
+
+- **M2.1 (current):** Material 3 workbench shell, Dark/Light + accent hex theme engine, emulator lifecycle (`launch_emu.ps1` / `stop_emu.ps1`), and authenticated QEMU1 console control plane with all 6 hardware buttons.
+- **M2.2 (next):** Live RGB565 `/dev/graphics/fb0` screen streaming, click/drag touch input, and 1-click screenshot.
+- **M2.3 (planned):** Live CPU/RAM/storage telemetry, `logcat` streaming, and checkpoint manager UI.

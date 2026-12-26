@@ -1,6 +1,6 @@
 # Project Status — TassVE Modern
 
-Last updated: 2026-12-27 (Milestone 1 complete — M1.1–M1.3)
+Last updated: 2026-12-27 (Milestone 2.1 complete — Flutter Material 3 workbench shell & QEMU console control plane)
 
 ## Target Hardware Specifications
 
@@ -49,9 +49,22 @@ Last updated: 2026-12-27 (Milestone 1 complete — M1.1–M1.3)
 - [x] **Gate:** Cold boot time (`39.2 s`), RAM (`MemTotal 341,560 kB` / `MemFree 146,240 kB` / `Cached 87,308 kB` / `Total PSS 129,410 kB`), `/system` (`161M/775M`), `/data` (`6M/174M`), `/cache` (`1M/64M`), `/mnt/sdcard` (`24K/509M`), `dalvik.vm.heapsize=64m`, idle CPU (`9%` in `top`), and validated `240x320` PNG screenshot captured from unmodified baseline AVD.
 - [x] **Gate:** Baseline Metrics table below populated, M2 interface spec documented in [docs/baseline_m1.md](docs/baseline_m1.md), and clean disk checkpoint `m1_clean` (`22.28 MB`) saved via `scripts/checkpoint_avd.ps1`.
 
-### M2 — Material 3 Desktop Emulator Workbench (PENDING)
+### M2 — Material 3 Desktop Emulator Workbench (IN PROGRESS — M2.1 COMPLETE)
 
-- [ ] **Gate:** Workbench in `emulator-ui/` renders live `240x320` framebuffer, sends virtual hardware button events, displays live RAM/CPU/storage stats, streams `logcat`, and manages fast snapshots.
+- [x] **M2.1 — Workbench Shell, Theme Engine & QEMU Control Plane (COMPLETE):**
+  - Windows-only Flutter `3.50.3` Material 3 app (`tassve_workbench`) scaffolded in `emulator-ui/` (default Dark mode, `#8E16DE` purple seed, animated Dark/Light + 6 curated swatches + custom 6-digit hex picker, compact `NavigationRail`, always-pinned GT-S5570I phone stage with `2x`/`3x` clamped `3:4` viewport, 4 workspace tabs with `AnimatedSwitcher`).
+  - `WorkspacePathResolver`, `EmulatorProcessService` (`scripts\launch_emu.ps1` / `stop_emu.ps1` lifecycle + graceful exit shutdown), and persistent authenticated `QemuConsoleClient` (`127.0.0.1:5554`, silent token read from `%USERPROFILE%\.emulator_console_auth_token`).
+  - Verified live `EV_KEY` + `EV_SYN:0:0` key names against QEMU1 `28.0.25` (`event codes EV_KEY` + `qwerty.kl`; all 6 return `OK` in `0–1 ms`):
+    - Power: `KEY_POWER` (Linux `116`, API `26`)
+    - Volume Up: `KEY_VOLUMEUP` (Linux `115`, API `24`)
+    - Volume Down: `KEY_VOLUMEDOWN` (Linux `114`, API `25`)
+    - Menu: `KEY_MENU` (Linux `139`, API `82`)
+    - Home: `KEY_HOME` (Linux `102`, API `3`)
+    - Back: `KEY_BACK` (Linux `158`, API `4`)
+    - Sync terminator: `EV_SYN:0:0` (`EV_SYN:SYN_REPORT:0` rejected by QEMU1: no aliases defined for `EV_SYN`)
+  - Gates passed: `flutter analyze` (0 issues), `flutter test` (11/11 passed), `flutter build windows --debug` (succeeded), live Dart `QemuConsoleClient` verification (6/6 buttons + `avd status` `OK`, 0 leftover emulator processes).
+- [ ] **M2.2 — Live Framebuffer & Touch Input (PENDING):** RGB565 `/dev/graphics/fb0` streaming, click/drag touch input, 1-click screenshot.
+- [ ] **M2.3 — Live Telemetry, Logcat & Checkpoints UI (PENDING):** Live CPU/RAM/storage stats, filtered `logcat` stream, and checkpoint save/restore controls.
 
 ### M3 — Under-the-Hood Optimization (PENDING)
 
@@ -92,3 +105,4 @@ Last updated: 2026-12-27 (Milestone 1 complete — M1.1–M1.3)
 | 2026-12-26 | **Strict backup and binary isolation** | `..\backups\` is off-limits to protect stock NAND/EFS (`bml15.img`) and Nandroid dumps. Large artifacts stay outside Git in `..\artifacts\` (or user-approved alternate drive) or gitignored `tools/`. |
 | 2026-12-27 | **Direct Google ZIP assembly (bypass `sdkmanager`/JDK 26)** | Downloaded official `emulator-windows-5395263.zip`, `sys-img/android/sysimg_armv7a-15_r02.zip` (note: top-level path returned 404), and `android-15_r05.zip` directly into `..\artifacts\legacy-sdk\`. Copied host ADB `33.0.3` DLLs to keep one ADB version. Verified QEMU1 `-engine classic -gpu off -no-window` boots to Launcher in `42s`. |
 | 2026-12-27 | **Disk checkpoints over QEMU1 live snapshots + `fb0` RGB565 spec** | Console `avd snapshot list` returned `KO: No available block device supports snapshots` on QEMU1. Adopted offline SHA256-verified checkpoints (`scripts/checkpoint_avd.ps1`, baseline `m1_clean` `22.28 MB`). Confirmed `/dev/graphics/fb0` is RGB565 `16 bpp`, `stride=480`, `virtual_size=240,640`, `pan=0,320`, `153,600 bytes/frame` (~`105 ms` via `dd`). |
+| 2026-12-27 | **M2.1 Flutter `material_ui` & QEMU1 `EV_SYN:0:0` key events** | Flutter `3.50.3` scaffolds Material 3 via `package:material_ui/material_ui.dart`; kept zero extra runtime packages. Live QEMU1 `event codes EV_SYN` defines no string aliases (`EV_SYN:SYN_REPORT:0` fails with `KO:`), so `QemuConsoleClient` sends `EV_KEY:<name>:<0|1> EV_SYN:0:0` for all 6 verified GT-S5570I keys (`0–1 ms` latency). |

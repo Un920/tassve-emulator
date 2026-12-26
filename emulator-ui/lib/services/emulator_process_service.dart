@@ -1,0 +1,494 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import 'qemu_console_client.dart';
+import 'workspace_path_resolver.dart';
+
+/// Lifecycle states exposed to the workbench UI.
+enum EmulatorState {
+  stopped,
+  starting,
+  booting,
+  running,
+  stopping,
+  error;
+
+  String get label {
+    switch (this) {
+      case EmulatorState.stopped:
+        return 'Stopped';
+      case EmulatorState.starting:
+        return 'Starting';
+      case EmulatorState.booting:
+        return 'Booting';
+      case EmulatorState.running:
+        return 'Running';
+      case EmulatorState.stopping:
+        return 'Stopping';
+      case EmulatorState.error:
+        return 'Error';
+    }
+  }
+
+  bool get isBusy =>
+      this == EmulatorState.starting ||
+      this == EmulatorState.booting ||
+      this == EmulatorState.stopping;
+}
+
+/// Manages emulator lifecycle via `scripts\launch_emu.ps1` / `stop_emu.ps1`
+/// and dispatches hardware key events over the authenticated QEMU1 console.
+class EmulatorProcessService extends ChangeNotifier {
+  EmulatorProcessService({
+    required this.paths,
+    this.consolePort = 5554,
+    QemuConsoleClient? consoleClient,
+  })  : _activeSerial = '127.0.0.1:${consolePort + 1}',
+        consoleClient = consoleClient ?? QemuConsoleClient(port: consolePort);
+
+  final WorkspacePaths paths;
+  final int consolePort;
+  final QemuConsoleClient consoleClient;
+
+  EmulatorState _state = EmulatorState.stopped;
+  String _activeSerial;
+  String _statusDetail = 'Ready to boot tassve_ics_base';
+  String? _lastError;
+  Duration? _lastBootDuration;
+  bool _isConsoleReachable = false;
+  String? _lastKeyEventSummary;
+  String? _lastPingSummary;
+  final List<String> _recentEvents = <String>[];
+
+  Timer? _healthTimer;
+  int _operationGeneration = 0;
+  bool _disposed = false;
+
+  EmulatorState get state => _state;
+  String get activeSerial => _activeSerial;
+  int get adbPort => consolePort + 1;
+  String get statusDetail => _statusDetail;
+  String? get lastError => _lastError;
+  Duration? get lastBootDuration => _lastBootDuration;
+  bool get isConsoleReachable => _isConsoleReachable;
+  String? get lastKeyEventSummary => _lastKeyEventSummary;
+  String? get lastPingSummary => _lastPingSummary;
+  List<String> get recentEvents => List<String>.unmodifiable(_recentEvents);
+
+  void _notify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  void _recordEvent(String entry) {
+    final now = DateTime.now();
+    final hh = now.hour.toString().padLeft(2, '0');
+    final mm = now.minute.toString().padLeft(2, '0');
+    final ss = now.second.toString().padLeft(2, '0');
+    _recentEvents.insert(0, '[$hh:$mm:$ss] $entry');
+    if (_recentEvents.length > 20) {
+      _recentEvents.removeLast();
+    }
+  }
+
+  void _setState(
+    EmulatorState next, {
+    String? detail,
+    String? error,
+  }) {
+    _state = next;
+    if (detail != null) {
+      _statusDetail = detail;
+    }
+    _lastError = error;
+    _notify();
+  }
+
+  /// Checks whether the isolated emulator is already running on startup.
+  Future<void> syncInitialStatus() async {
+    try {
+      final response = await consoleClient.avdStatus();
+      _isConsoleReachable = response.ok;
+      if (!response.ok) {
+        _setState(EmulatorState.stopped, detail: 'Ready to boot tassve_ics_base');
+        return;
+      }
+      final serial = await _resolveAdbSerial();
+      if (serial != null) {
+        _activeSerial = serial;
+        final booted = await _isBootCompleted(serial);
+        if (booted) {
+          _recordEvent('Attached to running emulator ($serial)');
+          _setState(EmulatorState.running, detail: 'Connected to $serial');
+          _startHealthMonitor();
+          return;
+        }
+      }
+      _setState(EmulatorState.booting, detail: 'Console online; waiting for ADB');
+      _startHealthMonitor();
+    } catch (_) {
+      _isConsoleReachable = false;
+      _setState(EmulatorState.stopped, detail: 'Ready to boot tassve_ics_base');
+    }
+  }
+
+  /// Starts the isolated QEMU1 emulator asynchronously via `scripts\launch_emu.ps1`.
+  Future<void> start() async {
+    if (_state == EmulatorState.starting ||
+        _state == EmulatorState.booting ||
+        _state == EmulatorState.running ||
+        _state == EmulatorState.stopping) {
+      return;
+    }
+
+    final gen = ++_operationGeneration;
+    _stopHealthMonitor();
+    final bootStopwatch = Stopwatch()..start();
+    _setState(
+      EmulatorState.starting,
+      detail: 'Invoking scripts\\launch_emu.ps1...',
+    );
+    _recordEvent('Launching tassve_ics_base on port $consolePort');
+
+    try {
+      final launchResult = await _runPowerShellScript(
+        paths.launchScriptPath,
+        args: <String>['-Port', '$consolePort'],
+        timeout: const Duration(seconds: 30),
+      );
+      if (gen != _operationGeneration) {
+        return;
+      }
+      if (launchResult.exitCode != 0) {
+        final msg = _firstNonEmpty(
+          launchResult.stderr.toString(),
+          launchResult.stdout.toString(),
+          'launch_emu.ps1 exited with code ${launchResult.exitCode}',
+        );
+        _recordEvent('Launch failed: $msg');
+        _setState(EmulatorState.error, detail: 'Launch failed', error: msg);
+        return;
+      }
+
+      _setState(
+        EmulatorState.booting,
+        detail: 'Waiting for QEMU console ($consolePort) & ADB...',
+      );
+
+      final deadline = DateTime.now().add(const Duration(seconds: 180));
+      while (DateTime.now().isBefore(deadline)) {
+        if (gen != _operationGeneration) {
+          return;
+        }
+
+        if (!_isConsoleReachable) {
+          try {
+            final status = await consoleClient.avdStatus();
+            if (status.ok) {
+              _isConsoleReachable = true;
+              _recordEvent('QEMU console $consolePort authenticated');
+              _notify();
+            }
+          } catch (_) {
+            // Still starting up.
+          }
+        }
+
+        final serial = await _resolveAdbSerial();
+        if (serial != null) {
+          _activeSerial = serial;
+          final booted = await _isBootCompleted(serial);
+          if (booted) {
+            bootStopwatch.stop();
+            _lastBootDuration = bootStopwatch.elapsed;
+            final secs = (bootStopwatch.elapsedMilliseconds / 1000)
+                .toStringAsFixed(1);
+            _recordEvent('Boot completed in ${secs}s ($serial)');
+            _setState(
+              EmulatorState.running,
+              detail: 'Booted in ${secs}s • $serial',
+            );
+            _startHealthMonitor();
+            return;
+          }
+          _setState(
+            EmulatorState.booting,
+            detail: 'ADB online ($serial); waiting for sys.boot_completed...',
+          );
+        }
+
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+      }
+
+      if (gen != _operationGeneration) {
+        return;
+      }
+      _recordEvent('Boot timed out after 180s');
+      _setState(
+        EmulatorState.error,
+        detail: 'Boot timed out',
+        error: 'Emulator did not report sys.boot_completed=1 within 180s.',
+      );
+    } catch (error) {
+      if (gen != _operationGeneration) {
+        return;
+      }
+      _recordEvent('Start error: $error');
+      _setState(
+        EmulatorState.error,
+        detail: 'Start error',
+        error: error.toString(),
+      );
+    }
+  }
+
+  /// Stops the isolated emulator gracefully via `scripts\stop_emu.ps1`.
+  Future<void> stop() async {
+    if (_state == EmulatorState.stopping) {
+      return;
+    }
+
+    final gen = ++_operationGeneration;
+    _stopHealthMonitor();
+    _setState(EmulatorState.stopping, detail: 'Stopping emulator cleanly...');
+    _recordEvent('Stopping emulator on port $consolePort');
+
+    try {
+      await consoleClient.disconnect();
+      _isConsoleReachable = false;
+
+      final result = await _runPowerShellScript(
+        paths.stopScriptPath,
+        args: <String>['-Port', '$consolePort'],
+        timeout: const Duration(seconds: 35),
+      );
+      if (gen != _operationGeneration) {
+        return;
+      }
+      if (result.exitCode != 0) {
+        final msg = _firstNonEmpty(
+          result.stderr.toString(),
+          result.stdout.toString(),
+          'stop_emu.ps1 exited with code ${result.exitCode}',
+        );
+        _recordEvent('Stop warning: $msg');
+        _setState(EmulatorState.error, detail: 'Stop failed', error: msg);
+        return;
+      }
+
+      _recordEvent('Emulator stopped cleanly');
+      _setState(EmulatorState.stopped, detail: 'Stopped cleanly');
+    } catch (error) {
+      if (gen != _operationGeneration) {
+        return;
+      }
+      _recordEvent('Stop error: $error');
+      _setState(
+        EmulatorState.error,
+        detail: 'Stop error',
+        error: error.toString(),
+      );
+    }
+  }
+
+  /// Cleanly stops and restarts the emulator.
+  Future<void> restart() async {
+    await stop();
+    if (_state == EmulatorState.error) {
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await start();
+  }
+
+  /// Sends `avd status` to the QEMU1 console and records the response.
+  Future<QemuConsoleResponse> pingConsole() async {
+    try {
+      final response = await consoleClient.avdStatus();
+      _isConsoleReachable = response.ok;
+      final ms = response.latency.inMilliseconds;
+      if (response.ok) {
+        final body = response.body.isEmpty ? 'OK' : response.body;
+        _lastPingSummary = 'OK ($ms ms): $body';
+        _recordEvent('Console ping OK ($ms ms) — $body');
+      } else {
+        final err = response.errorMessage ?? 'KO';
+        _lastPingSummary = 'Error ($ms ms): $err';
+        _recordEvent('Console ping failed ($ms ms) — $err');
+      }
+      _notify();
+      return response;
+    } catch (error) {
+      _isConsoleReachable = false;
+      _lastPingSummary = 'Offline: $error';
+      _recordEvent('Console ping error: $error');
+      _notify();
+      return QemuConsoleResponse(
+        ok: false,
+        lines: const <String>[],
+        errorMessage: error.toString(),
+      );
+    }
+  }
+
+  /// Dispatches a press (`pressed: true`) or release (`pressed: false`)
+  /// event for one of the 6 GT-S5570I hardware buttons over QEMU1 console.
+  Future<void> sendHardwareKey(
+    HardwareButton button, {
+    required bool pressed,
+  }) async {
+    final action = pressed ? 'DOWN' : 'UP';
+    try {
+      final response = pressed
+          ? await consoleClient.sendKeyDown(button)
+          : await consoleClient.sendKeyUp(button);
+      _isConsoleReachable = response.ok;
+      final ms = response.latency.inMilliseconds;
+      if (response.ok) {
+        _lastKeyEventSummary =
+            '${button.label} $action (${button.evKeyName}) • OK ($ms ms)';
+        _recordEvent('${button.label} $action -> ${button.evKeyName} OK');
+      } else {
+        _lastKeyEventSummary =
+            '${button.label} $action failed: ${response.errorMessage ?? 'KO'}';
+        _recordEvent(
+          '${button.label} $action failed: ${response.errorMessage ?? 'KO'}',
+        );
+      }
+    } catch (error) {
+      _isConsoleReachable = false;
+      _lastKeyEventSummary = '${button.label} $action failed: console offline';
+      _recordEvent('${button.label} $action error: $error');
+    }
+    _notify();
+  }
+
+  /// Ensures closing the workbench never leaves orphaned emulator processes.
+  Future<void> shutdownForExit() async {
+    _stopHealthMonitor();
+    if (_state == EmulatorState.starting ||
+        _state == EmulatorState.booting ||
+        _state == EmulatorState.running) {
+      await stop();
+    } else {
+      await consoleClient.disconnect();
+    }
+  }
+
+  void _startHealthMonitor() {
+    _stopHealthMonitor();
+    _healthTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+      if (_disposed || _state != EmulatorState.running) {
+        return;
+      }
+      try {
+        final response = await consoleClient.avdStatus();
+        if (!response.ok) {
+          _isConsoleReachable = false;
+          _stopHealthMonitor();
+          _recordEvent('Emulator disconnected externally');
+          _setState(EmulatorState.stopped, detail: 'Emulator disconnected');
+        }
+      } catch (_) {
+        _isConsoleReachable = false;
+        _stopHealthMonitor();
+        _recordEvent('Emulator console lost');
+        _setState(EmulatorState.stopped, detail: 'Emulator disconnected');
+      }
+    });
+  }
+
+  void _stopHealthMonitor() {
+    _healthTimer?.cancel();
+    _healthTimer = null;
+  }
+
+  Future<String?> _resolveAdbSerial() async {
+    final preferred = 'emulator-$consolePort';
+    final fallback = '127.0.0.1:$adbPort';
+
+    var devicesOut = await _runAdb(<String>['devices']);
+    if (_isDeviceOnline(devicesOut, preferred)) {
+      return preferred;
+    }
+    if (_isDeviceOnline(devicesOut, fallback)) {
+      return fallback;
+    }
+
+    await _runAdb(<String>['connect', fallback]);
+    devicesOut = await _runAdb(<String>['devices']);
+    if (_isDeviceOnline(devicesOut, preferred)) {
+      return preferred;
+    }
+    if (_isDeviceOnline(devicesOut, fallback)) {
+      return fallback;
+    }
+    return null;
+  }
+
+  Future<bool> _isBootCompleted(String serial) async {
+    final out = await _runAdb(
+      <String>['-s', serial, 'shell', 'getprop', 'sys.boot_completed'],
+    );
+    return out.trim() == '1';
+  }
+
+  bool _isDeviceOnline(String adbDevicesOutput, String serial) {
+    final pattern = RegExp('^${RegExp.escape(serial)}\\s+device\$', multiLine: true);
+    return pattern.hasMatch(adbDevicesOutput.replaceAll('\r\n', '\n'));
+  }
+
+  Future<String> _runAdb(List<String> args) async {
+    try {
+      final result = await Process.run(
+        paths.adbExecutablePath,
+        args,
+        runInShell: false,
+      ).timeout(const Duration(seconds: 6));
+      return result.stdout.toString();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<ProcessResult> _runPowerShellScript(
+    String scriptPath, {
+    required List<String> args,
+    required Duration timeout,
+  }) {
+    return Process.run(
+      'powershell.exe',
+      <String>[
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+        ...args,
+      ],
+      workingDirectory: paths.repoRoot,
+      runInShell: false,
+    ).timeout(timeout);
+  }
+
+  String _firstNonEmpty(String a, String b, String fallback) {
+    final ta = a.trim();
+    if (ta.isNotEmpty) return ta;
+    final tb = b.trim();
+    if (tb.isNotEmpty) return tb;
+    return fallback;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _operationGeneration++;
+    _stopHealthMonitor();
+    unawaited(consoleClient.dispose());
+    super.dispose();
+  }
+}

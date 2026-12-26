@@ -87,8 +87,31 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
   - **Console port `5554`:** Requires auth using `%USERPROFILE%\.emulator_console_auth_token` (never log/commit token). `help`, `avd name`, `avd status`, `event types`, `kill` all work cleanly.
   - **Snapshots vs Checkpoints:** Live QEMU1 `avd snapshot` is unsupported (`KO: No available block device supports snapshots`). Saved clean offline checkpoint `m1_clean` (`22.28 MB`) via `scripts/checkpoint_avd.ps1`.
 
-## 6. Exact Next Atomic Step (M2.1)
+## 6. Completed in M2.1 (Workbench Shell & QEMU1 Control Plane)
 
-1. Scaffold the Flutter Material 3 desktop workbench inside `emulator-ui/` (Windows desktop target; Flutter `3.50.3` already installed).
-2. Implement the process/ADB/console control plane (launching/stopping `scripts/launch_emu.ps1` and `scripts/stop_emu.ps1`, resolving `emulator-5554` vs `127.0.0.1:5555`, reading `~/.emulator_console_auth_token` in memory for `kill`/events, and invoking `scripts/checkpoint_avd.ps1`).
-3. Do **not** touch `..\backups\`, `..\artifacts\downloads\`, or `C:\Users\Un9\AppData\Local\Android\Sdk`.
+- **Flutter Windows app:** `emulator-ui/` (project `tassve_workbench`, Flutter `3.50.3`, pure `material_ui` + Dart stdlib).
+  - Run from `emulator-ui/`: `flutter run -d windows`
+  - Verify: `flutter analyze` (`No issues found!`), `flutter test` (`11/11` passed), `flutter build windows --debug` (built `build\windows\x64\runner\Debug\tassve_workbench.exe`).
+- **Control plane (`emulator-ui/lib/services/`):**
+  - `workspace_path_resolver.dart` — locates repo root (`scripts\launch_emu.ps1`, `stop_emu.ps1`, `checkpoint_avd.ps1`) and sibling `..\artifacts\`.
+  - `emulator_process_service.dart` — non-blocking Start/Stop/Restart, status states (`Stopped`, `Starting`, `Booting`, `Running`, `Stopping`, `Error`), ADB serial resolution (`emulator-5554` / `127.0.0.1:5555`), health check timer, and graceful shutdown on window close.
+  - `qemu_console_client.dart` — persistent async TCP client to `127.0.0.1:5554`, silent in-memory auth via `%USERPROFILE%\.emulator_console_auth_token` (never logged/surfaced), serialized command queue.
+- **Verified QEMU1 console hardware keycodes (`event send EV_KEY:<name>:<1|0> EV_SYN:0:0`):**
+  - Power: `KEY_POWER` (Linux `116`, API `26`)
+  - Volume Up: `KEY_VOLUMEUP` (Linux `115`, API `24`)
+  - Volume Down: `KEY_VOLUMEDOWN` (Linux `114`, API `25`)
+  - Menu: `KEY_MENU` (Linux `139`, API `82`)
+  - Home: `KEY_HOME` (Linux `102`, API `3`)
+  - Back: `KEY_BACK` (Linux `158`, API `4`)
+  - **Important quirk:** QEMU1 `event codes EV_SYN` has no string aliases — `EV_SYN:SYN_REPORT:0` fails with `KO:`; always use numeric `EV_SYN:0:0`.
+- **UI Shell (`emulator-ui/lib/theme/` & `lib/ui/`):**
+  - Default Dark mode + `#8E16DE` purple seed; Theme Changer dialog (Dark/Light toggle, 6 curated swatches, custom 6-digit hex input with live preview).
+  - Compact `NavigationRail` + always-pinned GT-S5570I phone stage (`2x`/`3x` clamped `3:4` viewport, 6 tactile press/release hardware buttons) + `AnimatedSwitcher` workspace (`Dashboard`, `Logcat`, `Checkpoints`, `Tools` with live QEMU `:5554` ping).
+- **Disk budget after M2.1:** `..\artifacts\` `1,603.09 MB` (`1.566 GB`), `emulator-ui\build\` `323.89 MB` (gitignored), `C:\` `12.89 GB` free.
+
+## 7. Exact Next Atomic Step (M2.2)
+
+1. Implement live RGB565 `/dev/graphics/fb0` screen streaming into the `PhoneStage` viewport (handle double-buffered `pan` y-offset `0` or `320`, `stride=480`, `153,600 bytes/frame`).
+2. Wire click/drag touch input on the `240x320` viewport to `/dev/input/event0` (or QEMU console / ADB input).
+3. Add 1-click screenshot capture (via `screencap -p` -> `adb pull`, since API 15 lacks `exec-out`).
+4. Do **not** touch `..\backups\`, `..\artifacts\downloads\`, or `C:\Users\Un9\AppData\Local\Android\Sdk`.
