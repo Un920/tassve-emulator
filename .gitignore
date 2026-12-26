@@ -1,0 +1,55 @@
+# Disk images, ROM archives, packages, and native binaries
+*.img
+*.tar
+*.tar.gz
+*.tgz
+*.md5
+*.zip
+*.7z
+*.rar
+*.xz
+*.apk
+*.jar
+*.dex
+*.odex
+*.so
+*.o
+*.a
+*.bin
+*.raw
+*.qcow2
+*.vmdk
+
+# Off-limits backups, external artifacts, SDKs, and AVD caches
+backups/
+artifacts/
+sdk/
+avd/
+*.avd/
+.android/
+android-sdk/
+
+# Downloaded tool binaries stay untracked; keep placeholders and scripts
+tools/*
+!tools/.gitkeep
+!tools/*.ps1
+!tools/*.sh
+!tools/*.py
+!tools/*.bat
+!tools/*.cmd
+!tools/README.md
+
+# Build outputs and logs
+*.log
+logs/
+build/
+out/
+dist/
+
+# Local caches, OS junk, and tool indexes
+.codegraph/
+.projectmem/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
