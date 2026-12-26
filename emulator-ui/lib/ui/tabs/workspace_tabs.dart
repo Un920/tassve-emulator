@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/emulator_process_service.dart';
 import '../../services/qemu_console_client.dart';
+import '../../services/screen_stream_service.dart';
+import '../../services/screenshot_service.dart';
+import '../widgets/phone_stage.dart';
 
 class _TabHeader extends StatelessWidget {
   const _TabHeader({
@@ -1112,9 +1116,9 @@ class _ToolsTabState extends State<ToolsTab> {
             children: [
               const _TabHeader(
                 title: 'Tools',
-                subtitle: 'Live QEMU1 console diagnostics and upcoming M2.2/M2.3 '
-                    'device utilities.',
-                badge: 'M2.1 Live',
+                subtitle: 'Live QEMU1 console diagnostics, screen stream metrics '
+                    '& instant PNG screenshots.',
+                badge: 'M2.2 Live',
               ),
               const SizedBox(height: 16),
               Card(
@@ -1232,37 +1236,85 @@ class _ToolsTabState extends State<ToolsTab> {
                 ),
               ),
               const SizedBox(height: 12),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Row(
-                    children: [
-                      const _CardIconBadge(icon: Icons.screenshot_outlined),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '1-Click Screenshot & Touch Input (M2.2 Preview)',
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w600,
+              ListenableBuilder(
+                listenable: service.screenStream,
+                builder: (context, _) {
+                  final stream = service.screenStream;
+                  final metrics = stream.metrics;
+                  final hasFrame = stream.currentFrame != null;
+                  final formatInfo = metrics.width > 0
+                      ? '${metrics.width}×${metrics.height} ${metrics.pixelFormat}'
+                      : '240×320 RGB565';
+                  final perfInfo = stream.status == ScreenStreamStatus.streaming
+                      ? '${metrics.fps.toStringAsFixed(1)} fps • '
+                          '${metrics.lastDecodeMs.toStringAsFixed(1)} ms decode'
+                      : stream.status.label;
+
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const _CardIconBadge(
+                                icon: Icons.screenshot_outlined,
                               ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Live RGB565 /dev/graphics/fb0 streaming and '
-                              'click/drag touch injection arrive next in M2.2.',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Live Screen Stream & 1-Click Screenshot',
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                               ),
+                              FilledButton.icon(
+                                onPressed: hasFrame
+                                    ? () => unawaited(
+                                          captureAndNotifyScreenshot(
+                                            context,
+                                            service,
+                                          ),
+                                        )
+                                    : null,
+                                icon: const Icon(
+                                  Icons.camera_alt_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('Screenshot PNG'),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                onPressed: () => unawaited(
+                                  ScreenshotService.openFolderInExplorer(
+                                    service.paths.screenshotsDir,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.folder_open_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('Open Folder'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            'Stream: $formatInfo • $perfInfo\n'
+                            'Output: ${service.paths.screenshotsDir}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontFamily: 'Consolas',
+                              color: scheme.onSurfaceVariant,
+                              height: 1.45,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                },
               ),
               if (events.isNotEmpty) ...[
                 const SizedBox(height: 12),

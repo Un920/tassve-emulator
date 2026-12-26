@@ -10,6 +10,7 @@ class WorkspacePaths {
     required this.checkpointScriptPath,
     required this.adbExecutablePath,
     required this.emuBootLogPath,
+    required this.screenshotsDir,
   });
 
   final String repoRoot;
@@ -19,6 +20,7 @@ class WorkspacePaths {
   final String checkpointScriptPath;
   final String adbExecutablePath;
   final String emuBootLogPath;
+  final String screenshotsDir;
 }
 
 /// Locates the tassve-workbench repo root and sibling `artifacts\` directory
@@ -102,6 +104,7 @@ class WorkspacePathResolver {
       checkpointScriptPath: _join(rootPath, 'scripts', 'checkpoint_avd.ps1'),
       adbExecutablePath: adbExecutablePath,
       emuBootLogPath: _join(artifactsDir, 'emu_boot.log'),
+      screenshotsDir: _join(artifactsDir, 'screenshots'),
     );
   }
 

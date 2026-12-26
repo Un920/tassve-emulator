@@ -1,6 +1,6 @@
 # Project Status — TassVE Modern
 
-Last updated: 2026-12-27 (Milestone 2.1 complete — Flutter Material 3 workbench shell & QEMU console control plane)
+Last updated: 2026-12-27 (Milestone 2.2 complete — live screen streaming, touch/swipe input & instant PNG screenshots)
 
 ## Target Hardware Specifications
 
@@ -49,7 +49,7 @@ Last updated: 2026-12-27 (Milestone 2.1 complete — Flutter Material 3 workbenc
 - [x] **Gate:** Cold boot time (`39.2 s`), RAM (`MemTotal 341,560 kB` / `MemFree 146,240 kB` / `Cached 87,308 kB` / `Total PSS 129,410 kB`), `/system` (`161M/775M`), `/data` (`6M/174M`), `/cache` (`1M/64M`), `/mnt/sdcard` (`24K/509M`), `dalvik.vm.heapsize=64m`, idle CPU (`9%` in `top`), and validated `240x320` PNG screenshot captured from unmodified baseline AVD.
 - [x] **Gate:** Baseline Metrics table below populated, M2 interface spec documented in [docs/baseline_m1.md](docs/baseline_m1.md), and clean disk checkpoint `m1_clean` (`22.28 MB`) saved via `scripts/checkpoint_avd.ps1`.
 
-### M2 — Material 3 Desktop Emulator Workbench (IN PROGRESS — M2.1 COMPLETE)
+### M2 — Material 3 Desktop Emulator Workbench (IN PROGRESS — M2.2 COMPLETE)
 
 - [x] **M2.1 — Workbench Shell, Theme Engine & QEMU Control Plane (COMPLETE):**
   - Windows-only Flutter `3.50.3` Material 3 app (`tassve_workbench`) scaffolded in `emulator-ui/` (default Dark mode, `#8E16DE` purple seed, animated Dark/Light + 6 curated swatches + custom 6-digit hex picker, compact `NavigationRail`, always-pinned GT-S5570I phone stage with `2x`/`3x` clamped `3:4` viewport, 4 workspace tabs with `AnimatedSwitcher`).
@@ -68,7 +68,20 @@ Last updated: 2026-12-27 (Milestone 2.1 complete — Flutter Material 3 workbenc
     - Vivid accent theming via `DynamicSchemeVariant.fidelity` across Dark/Light themes (active `NavigationRail` pill, `2x`/`3x` toggle, radial gauges, progress bars, card icon badges/borders, and accent-rimmed phone viewport; green strictly on `Running` status pill).
     - Native Win32 16:9 client-area aspect-ratio lock (`win32_window.cpp` `WM_SIZING` across all 8 edges/corners + `WM_GETMINMAXINFO` min `1120x630`, default launch client area `1280x720`; default Flutter icon kept).
     - M2.2-ready bezel & input: slim QEMU console feedback strip moved below bezel (viewport stays clear for `fb0`), plus desktop keyboard shortcuts (`Esc` Back, `Home` Home, `M` Menu, `P` Power, `↑`/`=`/`+` Vol+, `↓`/`-` Vol−; auto-disabled while typing in a `TextField`).
-- [ ] **M2.2 — Live Framebuffer & Touch Input (PENDING):** RGB565 `/dev/graphics/fb0` streaming, click/drag touch input, 1-click screenshot.
+- [x] **M2.2 — Live Framebuffer & Touch Input (COMPLETE):**
+  - **ADB native `framebuffer:` service (`127.0.0.1:5037`, `host:transport:<serial>` -> `framebuffer:`):**
+    - Verified binary `fbinfo` header (`version=1`, `52 bytes`, 13 LE `uint32`s): `bpp=16` (`RGB565`), `size=153600`, `width=240`, `height=320`, `R:11/5`, `G:5/6`, `B:0/5`, `A:0/0`. Streams immediately with no 1-byte ack (one frame per TCP connection, clean active front buffer).
+    - Measured performance: Python probe `6.14 fps` avg (`136.0–207.4 ms`, `avg 162.8 ms`); live Dart `AdbFramebufferClient` `4.82–5.49 fps` (`decodeMs: 14.49–15.02 ms`) with idle-frame deduplication (`11–13` redundant frames skipped per `13–15` captured).
+    - `ScreenStreamSource` + `AdbFramebufferClient` in `emulator-ui/lib/services/screen_stream_service.dart`: reusable RGB565/RGBA8888/BGRA8888 -> RGBA8888 buffers, strict `ui.Image.dispose()` hygiene on swap/stop/dispose, automatic lifecycle tied to `EmulatorState.running`, and backoff auto-recovery.
+  - **QEMU1 touch & drag input (`127.0.0.1:5554`, serialized `_serialQueue`, `tcpNoDelay: true`):**
+    - Verified sequence on `/dev/input/event0` (`qwerty2`):
+      - Down: `event send EV_ABS:ABS_X:<x> EV_ABS:ABS_Y:<y> EV_KEY:BTN_TOUCH:1 EV_SYN:0:0`
+      - Move: `event send EV_ABS:ABS_X:<x> EV_ABS:ABS_Y:<y> EV_SYN:0:0`
+      - Up: `event send EV_ABS:ABS_X:<x> EV_ABS:ABS_Y:<y> EV_KEY:BTN_TOUCH:0 EV_SYN:0:0`
+    - Interactive `PhoneStage` viewport: `AnimatedSwitcher` into crisp `FilterQuality.none` `CustomPainter`, clamped `0..239 x 0..319` mapping, throttled moves (`>= 25 ms` & `>= 2 px`), accent touch dot/ring, and live stream telemetry (`Live • 240×320 • X.X fps`) in bottom status strip.
+  - **1-click instant PNG screenshots (`ScreenshotService`):**
+    - Encodes active `ui.Image` directly via `toByteData(format: ui.ImageByteFormat.png)` to `..\artifacts\screenshots\tassve_YYYYMMDD_HHMMSS.png` (zero guest `/sdcard` roundtrip), with buttons in both `PhoneStage` top bar and `ToolsTab`, plus floating `SnackBar` with "Open Folder" action.
+  - **Gates passed:** `flutter analyze` (`No issues found!`), `flutter test` (`25/25` passed), `flutter build windows --debug` (succeeded), live E2E (`LIVE_SWIPE_DIFF=68.80%`, `LIVE_KEY_OK=true latencyMs=2`, valid `240x320` PNG `42,170 bytes`, `ORPHAN_EMU=NONE`).
 - [ ] **M2.3 — Live Telemetry, Logcat & Checkpoints UI (PENDING):** Live CPU/RAM/storage stats, filtered `logcat` stream, and checkpoint save/restore controls.
 
 ### M3 — Under-the-Hood Optimization (PENDING)
@@ -111,3 +124,4 @@ Last updated: 2026-12-27 (Milestone 2.1 complete — Flutter Material 3 workbenc
 | 2026-12-27 | **Direct Google ZIP assembly (bypass `sdkmanager`/JDK 26)** | Downloaded official `emulator-windows-5395263.zip`, `sys-img/android/sysimg_armv7a-15_r02.zip` (note: top-level path returned 404), and `android-15_r05.zip` directly into `..\artifacts\legacy-sdk\`. Copied host ADB `33.0.3` DLLs to keep one ADB version. Verified QEMU1 `-engine classic -gpu off -no-window` boots to Launcher in `42s`. |
 | 2026-12-27 | **Disk checkpoints over QEMU1 live snapshots + `fb0` RGB565 spec** | Console `avd snapshot list` returned `KO: No available block device supports snapshots` on QEMU1. Adopted offline SHA256-verified checkpoints (`scripts/checkpoint_avd.ps1`, baseline `m1_clean` `22.28 MB`). Confirmed `/dev/graphics/fb0` is RGB565 `16 bpp`, `stride=480`, `virtual_size=240,640`, `pan=0,320`, `153,600 bytes/frame` (~`105 ms` via `dd`). |
 | 2026-12-27 | **M2.1 Flutter `material_ui` & QEMU1 `EV_SYN:0:0` key events** | Flutter `3.50.3` scaffolds Material 3 via `package:material_ui/material_ui.dart`; kept zero extra runtime packages. Live QEMU1 `event codes EV_SYN` defines no string aliases (`EV_SYN:SYN_REPORT:0` fails with `KO:`), so `QemuConsoleClient` sends `EV_KEY:<name>:<0|1> EV_SYN:0:0` for all 6 verified GT-S5570I keys (`0–1 ms` latency). |
+| 2026-12-27 | **M2.2 ADB native `framebuffer:` + QEMU1 `BTN_TOUCH` input** | ADB `framebuffer:` returns v1 52-byte RGB565 `240x320` frames at `6.14 fps` (probe) / `4.82–5.49 fps` (Dart client) with no ack byte and no double-buffer tearing, beating `dd` polling cleanly. QEMU1 touch uses `EV_ABS:ABS_X/Y` + `EV_KEY:BTN_TOUCH:1/0` + `EV_SYN:0:0` over serialized TCP `:5554` (`tcpNoDelay`). Screenshots encode directly from live `ui.Image` to PNG in `..\artifacts\screenshots\`. |

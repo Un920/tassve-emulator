@@ -80,12 +80,42 @@ class QemuConsoleProtocol {
   /// verified to return `OK` on Emulator 28.0.25.
   static const String syncReportEvent = 'EV_SYN:0:0';
 
+  /// Verified GT-S5570I touchscreen dimensions on `/dev/input/event0`.
+  static const int screenWidth = 240;
+  static const int screenHeight = 320;
+
+  static int clampTouchX(int x) => x.clamp(0, screenWidth - 1);
+  static int clampTouchY(int y) => y.clamp(0, screenHeight - 1);
+
   static String formatKeyEvent(
     HardwareButton button, {
     required bool pressed,
   }) {
     final value = pressed ? 1 : 0;
     return 'event send EV_KEY:${button.evKeyName}:$value $syncReportEvent';
+  }
+
+  /// Verified QEMU1 touch-down sequence (`BTN_TOUCH:1` + `ABS_X`/`ABS_Y`).
+  static String formatTouchDown(int x, int y) {
+    final cx = clampTouchX(x);
+    final cy = clampTouchY(y);
+    return 'event send EV_ABS:ABS_X:$cx EV_ABS:ABS_Y:$cy '
+        'EV_KEY:BTN_TOUCH:1 $syncReportEvent';
+  }
+
+  /// Verified QEMU1 touch-move sequence (`ABS_X`/`ABS_Y` + sync report).
+  static String formatTouchMove(int x, int y) {
+    final cx = clampTouchX(x);
+    final cy = clampTouchY(y);
+    return 'event send EV_ABS:ABS_X:$cx EV_ABS:ABS_Y:$cy $syncReportEvent';
+  }
+
+  /// Verified QEMU1 touch-up sequence (`ABS_X`/`ABS_Y` + `BTN_TOUCH:0`).
+  static String formatTouchUp(int x, int y) {
+    final cx = clampTouchX(x);
+    final cy = clampTouchY(y);
+    return 'event send EV_ABS:ABS_X:$cx EV_ABS:ABS_Y:$cy '
+        'EV_KEY:BTN_TOUCH:0 $syncReportEvent';
   }
 
   static bool requiresAuth(String banner) {
@@ -221,6 +251,7 @@ class QemuConsoleClient {
       port,
       timeout: connectTimeout,
     );
+    socket.setOption(SocketOption.tcpNoDelay, true);
     _socket = socket;
     _isConnected = true;
     _buffer = '';
@@ -303,6 +334,18 @@ class QemuConsoleClient {
     return sendCommand(
       QemuConsoleProtocol.formatKeyEvent(button, pressed: false),
     );
+  }
+
+  Future<QemuConsoleResponse> touchDown(int x, int y) {
+    return sendCommand(QemuConsoleProtocol.formatTouchDown(x, y));
+  }
+
+  Future<QemuConsoleResponse> touchMove(int x, int y) {
+    return sendCommand(QemuConsoleProtocol.formatTouchMove(x, y));
+  }
+
+  Future<QemuConsoleResponse> touchUp(int x, int y) {
+    return sendCommand(QemuConsoleProtocol.formatTouchUp(x, y));
   }
 
   Future<QemuConsoleResponse> pressButton(

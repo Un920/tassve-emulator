@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'qemu_console_client.dart';
+import 'screen_stream_service.dart';
+import 'screenshot_service.dart';
 import 'workspace_path_resolver.dart';
 
 /// Lifecycle states exposed to the workbench UI.
@@ -45,12 +47,15 @@ class EmulatorProcessService extends ChangeNotifier {
     required this.paths,
     this.consolePort = 5554,
     QemuConsoleClient? consoleClient,
+    ScreenStreamSource? screenStream,
   })  : _activeSerial = '127.0.0.1:${consolePort + 1}',
-        consoleClient = consoleClient ?? QemuConsoleClient(port: consolePort);
+        consoleClient = consoleClient ?? QemuConsoleClient(port: consolePort),
+        screenStream = screenStream ?? AdbFramebufferClient();
 
   final WorkspacePaths paths;
   final int consolePort;
   final QemuConsoleClient consoleClient;
+  final ScreenStreamSource screenStream;
 
   EmulatorState _state = EmulatorState.stopped;
   String _activeSerial;
@@ -99,11 +104,19 @@ class EmulatorProcessService extends ChangeNotifier {
     String? detail,
     String? error,
   }) {
+    final prev = _state;
     _state = next;
     if (detail != null) {
       _statusDetail = detail;
     }
     _lastError = error;
+
+    if (prev != EmulatorState.running && next == EmulatorState.running) {
+      unawaited(screenStream.start(_activeSerial));
+    } else if (prev == EmulatorState.running && next != EmulatorState.running) {
+      unawaited(screenStream.stop());
+    }
+
     _notify();
   }
 
@@ -257,6 +270,7 @@ class EmulatorProcessService extends ChangeNotifier {
     _recordEvent('Stopping emulator on port $consolePort');
 
     try {
+      await screenStream.stop();
       await consoleClient.disconnect();
       _isConsoleReachable = false;
 
@@ -366,9 +380,68 @@ class EmulatorProcessService extends ChangeNotifier {
     _notify();
   }
 
+  /// Dispatches a touch-down event to QEMU1 console port 5554.
+  Future<void> sendTouchDown(int x, int y) async {
+    if (_state != EmulatorState.running) return;
+    try {
+      final response = await consoleClient.touchDown(x, y);
+      if (!response.ok) {
+        _isConsoleReachable = false;
+      }
+    } catch (_) {
+      _isConsoleReachable = false;
+    }
+  }
+
+  /// Dispatches a touch-move event to QEMU1 console port 5554 without
+  /// triggering shell-wide UI rebuilds.
+  Future<void> sendTouchMove(int x, int y) async {
+    if (_state != EmulatorState.running) return;
+    try {
+      final response = await consoleClient.touchMove(x, y);
+      if (!response.ok) {
+        _isConsoleReachable = false;
+      }
+    } catch (_) {
+      _isConsoleReachable = false;
+    }
+  }
+
+  /// Dispatches a touch-up event to QEMU1 console port 5554.
+  Future<void> sendTouchUp(int x, int y) async {
+    if (_state != EmulatorState.running) return;
+    try {
+      final response = await consoleClient.touchUp(x, y);
+      if (!response.ok) {
+        _isConsoleReachable = false;
+      }
+    } catch (_) {
+      _isConsoleReachable = false;
+    }
+  }
+
+  /// Captures the active live [ui.Image] directly to a PNG file in
+  /// `..\artifacts\screenshots\`.
+  Future<File> captureScreenshot() async {
+    final frame = screenStream.currentFrame;
+    if (frame == null) {
+      throw StateError('No live screen frame available to capture.');
+    }
+    final file = await ScreenshotService.saveImageAsPng(
+      image: frame,
+      screenshotsDir: paths.screenshotsDir,
+    );
+    final sep = Platform.pathSeparator;
+    final name = file.path.split(sep).last;
+    _recordEvent('Saved screenshot: $name');
+    _notify();
+    return file;
+  }
+
   /// Ensures closing the workbench never leaves orphaned emulator processes.
   Future<void> shutdownForExit() async {
     _stopHealthMonitor();
+    await screenStream.stop();
     if (_state == EmulatorState.starting ||
         _state == EmulatorState.booting ||
         _state == EmulatorState.running) {
@@ -488,6 +561,7 @@ class EmulatorProcessService extends ChangeNotifier {
     _disposed = true;
     _operationGeneration++;
     _stopHealthMonitor();
+    screenStream.dispose();
     unawaited(consoleClient.dispose());
     super.dispose();
   }

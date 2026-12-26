@@ -1,11 +1,78 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/emulator_process_service.dart';
 import '../../services/qemu_console_client.dart';
+import '../../services/screen_stream_service.dart';
+import '../../services/screenshot_service.dart';
+
+/// Pure viewport-to-Android coordinate mapper (clamped to `0..239 x 0..319`).
+class ViewportCoordinateMapper {
+  const ViewportCoordinateMapper._();
+
+  static math.Point<int> mapLocalToAndroid(
+    Offset localPosition,
+    Size viewportSize, {
+    int screenWidth = QemuConsoleProtocol.screenWidth,
+    int screenHeight = QemuConsoleProtocol.screenHeight,
+  }) {
+    if (viewportSize.width <= 0 || viewportSize.height <= 0) {
+      return const math.Point<int>(0, 0);
+    }
+    final nx = (localPosition.dx / viewportSize.width).clamp(0.0, 1.0);
+    final ny = (localPosition.dy / viewportSize.height).clamp(0.0, 1.0);
+    final x = (nx * screenWidth).floor().clamp(0, screenWidth - 1);
+    final y = (ny * screenHeight).floor().clamp(0, screenHeight - 1);
+    return math.Point<int>(x, y);
+  }
+}
+
+/// Captures a 1-click PNG screenshot and displays a Material 3 confirmation
+/// SnackBar with an "Open Folder" action.
+Future<void> captureAndNotifyScreenshot(
+  BuildContext context,
+  EmulatorProcessService service,
+) async {
+  try {
+    final file = await service.captureScreenshot();
+    if (!context.mounted) return;
+    final name = file.path.split(Platform.pathSeparator).last;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Saved $name'),
+          action: SnackBarAction(
+            label: 'Open Folder',
+            onPressed: () {
+              unawaited(
+                ScreenshotService.openFolderInExplorer(
+                  service.paths.screenshotsDir,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+  } catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Screenshot failed: $error'),
+        ),
+      );
+  }
+}
 
 /// Maps desktop keyboard keys to the 6 GT-S5570I hardware buttons.
 HardwareButton? hardwareButtonForLogicalKey(LogicalKeyboardKey key) {
@@ -53,6 +120,7 @@ class PhoneStage extends StatefulWidget {
 class _PhoneStageState extends State<PhoneStage>
     with SingleTickerProviderStateMixin {
   int _scaleFactor = 2; // 2x (480x640) or 3x (720x960)
+  bool _capturingScreenshot = false;
   late final AnimationController _pulseController;
   final Set<HardwareButton> _activeKeyboardButtons = <HardwareButton>{};
 
@@ -129,6 +197,18 @@ class _PhoneStageState extends State<PhoneStage>
     unawaited(widget.emulatorService.sendHardwareKey(button, pressed: pressed));
   }
 
+  Future<void> _handleScreenshot() async {
+    if (_capturingScreenshot) return;
+    setState(() => _capturingScreenshot = true);
+    try {
+      await captureAndNotifyScreenshot(context, widget.emulatorService);
+    } finally {
+      if (mounted) {
+        setState(() => _capturingScreenshot = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -184,9 +264,12 @@ class _PhoneStageState extends State<PhoneStage>
                     canStop: canStop,
                     canRestart: canRestart,
                     scaleFactor: _scaleFactor,
+                    screenStream: service.screenStream,
+                    capturingScreenshot: _capturingScreenshot,
                     onStart: () => unawaited(service.start()),
                     onStop: () => unawaited(service.stop()),
                     onRestart: () => unawaited(service.restart()),
+                    onScreenshot: () => unawaited(_handleScreenshot()),
                     onScaleChanged: (scale) => setState(() {
                       _scaleFactor = scale;
                     }),
@@ -301,7 +384,7 @@ class _PhoneStageState extends State<PhoneStage>
                                       ),
                                     ],
                                   ),
-                                  child: _ViewportOverlay(
+                                  child: _InteractivePhoneViewport(
                                     service: service,
                                     statusColor: statusColor,
                                     scaleFactor: _scaleFactor,
@@ -394,58 +477,109 @@ class _ConsoleStatusStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final hasError = service.lastError != null;
-    final text = hasError
-        ? service.lastError!
-        : (service.lastKeyEventSummary ??
-            'Keys: Esc Back • Home • M Menu • P Power • ↑/↓ Vol');
-    final isEvent = !hasError && service.lastKeyEventSummary != null;
+    final merged = Listenable.merge(<Listenable>[service, service.screenStream]);
 
-    return Container(
-      width: double.infinity,
-      constraints: const BoxConstraints(minHeight: 28),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: hasError
-            ? scheme.errorContainer.withValues(alpha: 0.45)
-            : (isEvent
-                ? scheme.primary.withValues(alpha: 0.14)
-                : scheme.surfaceContainerLow),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: hasError
-              ? scheme.error.withValues(alpha: 0.5)
-              : scheme.primary.withValues(alpha: isEvent ? 0.42 : 0.2),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            hasError
-                ? Icons.error_outline
-                : (isEvent ? Icons.bolt : Icons.keyboard_outlined),
-            size: 14,
-            color: hasError ? scheme.error : scheme.primary,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 160),
-              child: Text(
-                text,
-                key: ValueKey<String>(text),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontFamily: 'Consolas',
-                  fontSize: 10.5,
-                  color: hasError ? scheme.error : scheme.onSurface,
-                ),
-              ),
+    return ListenableBuilder(
+      listenable: merged,
+      builder: (context, _) {
+        final stream = service.screenStream;
+        final streamStatus = stream.status;
+        final metrics = stream.metrics;
+        final hasError = service.lastError != null;
+        final isStreaming = streamStatus == ScreenStreamStatus.streaming;
+        final isConnecting = streamStatus == ScreenStreamStatus.connecting ||
+            streamStatus == ScreenStreamStatus.reconnecting;
+
+        final text = hasError
+            ? service.lastError!
+            : (service.lastKeyEventSummary ??
+                'Keys: Esc Back • Home • M Menu • P Power • ↑/↓ Vol');
+        final isEvent = !hasError && service.lastKeyEventSummary != null;
+
+        final streamLabel = isStreaming
+            ? 'Live • ${metrics.width}×${metrics.height} • '
+                '${metrics.fps.toStringAsFixed(1)} fps'
+            : (isConnecting ? '${streamStatus.label}…' : null);
+        final streamColor = isStreaming
+            ? const Color(0xFF10B981)
+            : const Color(0xFFF59E0B);
+
+        return Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(minHeight: 28),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: hasError
+                ? scheme.errorContainer.withValues(alpha: 0.45)
+                : (isEvent
+                    ? scheme.primary.withValues(alpha: 0.14)
+                    : scheme.surfaceContainerLow),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: hasError
+                  ? scheme.error.withValues(alpha: 0.5)
+                  : scheme.primary.withValues(alpha: isEvent ? 0.42 : 0.2),
             ),
           ),
-        ],
-      ),
+          child: Row(
+            children: [
+              if (streamLabel != null) ...[
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: streamColor,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  streamLabel,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontFamily: 'Consolas',
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: streamColor,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 7),
+                  child: Text(
+                    '|',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.outlineVariant,
+                    ),
+                  ),
+                ),
+              ],
+              Icon(
+                hasError
+                    ? Icons.error_outline
+                    : (isEvent ? Icons.bolt : Icons.keyboard_outlined),
+                size: 14,
+                color: hasError ? scheme.error : scheme.primary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 160),
+                  child: Text(
+                    text,
+                    key: ValueKey<String>(text),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontFamily: 'Consolas',
+                      fontSize: 10.5,
+                      color: hasError ? scheme.error : scheme.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -459,9 +593,12 @@ class _TopControlBar extends StatelessWidget {
     required this.canStop,
     required this.canRestart,
     required this.scaleFactor,
+    required this.screenStream,
+    required this.capturingScreenshot,
     required this.onStart,
     required this.onStop,
     required this.onRestart,
+    required this.onScreenshot,
     required this.onScaleChanged,
   });
 
@@ -472,9 +609,12 @@ class _TopControlBar extends StatelessWidget {
   final bool canStop;
   final bool canRestart;
   final int scaleFactor;
+  final ScreenStreamSource screenStream;
+  final bool capturingScreenshot;
   final VoidCallback onStart;
   final VoidCallback onStop;
   final VoidCallback onRestart;
+  final VoidCallback onScreenshot;
   final ValueChanged<int> onScaleChanged;
 
   @override
@@ -521,6 +661,22 @@ class _TopControlBar extends StatelessWidget {
             onPressed: canRestart ? onRestart : null,
             icon: const Icon(Icons.refresh, size: 17),
             visualDensity: VisualDensity.compact,
+          ),
+          ListenableBuilder(
+            listenable: screenStream,
+            builder: (context, _) {
+              final hasFrame = screenStream.currentFrame != null;
+              return IconButton.outlined(
+                tooltip: hasFrame
+                    ? 'Capture PNG screenshot'
+                    : 'Screenshot (requires live stream)',
+                onPressed: hasFrame && !capturingScreenshot
+                    ? onScreenshot
+                    : null,
+                icon: const Icon(Icons.camera_alt_outlined, size: 17),
+                visualDensity: VisualDensity.compact,
+              );
+            },
           ),
           // Animated status pill (green strictly on Running)
           AnimatedContainer(
@@ -588,8 +744,8 @@ class _TopControlBar extends StatelessWidget {
   }
 }
 
-class _ViewportOverlay extends StatelessWidget {
-  const _ViewportOverlay({
+class _InteractivePhoneViewport extends StatefulWidget {
+  const _InteractivePhoneViewport({
     required this.service,
     required this.statusColor,
     required this.scaleFactor,
@@ -602,10 +758,209 @@ class _ViewportOverlay extends StatelessWidget {
   final bool isClamped;
 
   @override
+  State<_InteractivePhoneViewport> createState() =>
+      _InteractivePhoneViewportState();
+}
+
+class _InteractivePhoneViewportState extends State<_InteractivePhoneViewport> {
+  static const int _moveThrottleMs = 25;
+  static const int _moveMinDeltaPx = 2;
+
+  int? _activePointerId;
+  Offset? _touchIndicatorPos;
+  int _lastSentX = -1;
+  int _lastSentY = -1;
+  DateTime _lastMoveSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Offset _clampLocal(Offset pos, Size size) {
+    return Offset(
+      pos.dx.clamp(0.0, math.max(0.0, size.width)),
+      pos.dy.clamp(0.0, math.max(0.0, size.height)),
+    );
+  }
+
+  void _onPointerDown(PointerDownEvent event, Size viewportSize) {
+    if (event.buttons != 0 && (event.buttons & kPrimaryButton) == 0) {
+      return;
+    }
+    if (_activePointerId != null) {
+      return;
+    }
+    final local = _clampLocal(event.localPosition, viewportSize);
+    final pt = ViewportCoordinateMapper.mapLocalToAndroid(local, viewportSize);
+    _activePointerId = event.pointer;
+    _lastSentX = pt.x;
+    _lastSentY = pt.y;
+    _lastMoveSentAt = DateTime.now();
+    setState(() => _touchIndicatorPos = local);
+    unawaited(widget.service.sendTouchDown(pt.x, pt.y));
+  }
+
+  void _onPointerMove(PointerMoveEvent event, Size viewportSize) {
+    if (event.pointer != _activePointerId) {
+      return;
+    }
+    final local = _clampLocal(event.localPosition, viewportSize);
+    setState(() => _touchIndicatorPos = local);
+
+    final pt = ViewportCoordinateMapper.mapLocalToAndroid(local, viewportSize);
+    final now = DateTime.now();
+    final elapsedMs = now.difference(_lastMoveSentAt).inMilliseconds;
+    final movedPx = (pt.x - _lastSentX).abs() >= _moveMinDeltaPx ||
+        (pt.y - _lastSentY).abs() >= _moveMinDeltaPx;
+
+    if (elapsedMs >= _moveThrottleMs && movedPx) {
+      _lastSentX = pt.x;
+      _lastSentY = pt.y;
+      _lastMoveSentAt = now;
+      unawaited(widget.service.sendTouchMove(pt.x, pt.y));
+    }
+  }
+
+  void _onPointerEnd(PointerEvent event, Size viewportSize) {
+    if (event.pointer != _activePointerId) {
+      return;
+    }
+    final local = _clampLocal(event.localPosition, viewportSize);
+    final pt = ViewportCoordinateMapper.mapLocalToAndroid(local, viewportSize);
+    _activePointerId = null;
+    _lastSentX = -1;
+    _lastSentY = -1;
+    setState(() => _touchIndicatorPos = null);
+    unawaited(widget.service.sendTouchUp(pt.x, pt.y));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final stream = widget.service.screenStream;
+
+    return ListenableBuilder(
+      listenable: stream,
+      builder: (context, _) {
+        final frame = stream.currentFrame;
+
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(4.6),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 280),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            child: frame != null
+                ? LayoutBuilder(
+                    key: const ValueKey<String>('live_surface'),
+                    builder: (context, constraints) {
+                      final viewportSize = Size(
+                        constraints.maxWidth,
+                        constraints.maxHeight,
+                      );
+                      return MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: (e) => _onPointerDown(e, viewportSize),
+                          onPointerMove: (e) => _onPointerMove(e, viewportSize),
+                          onPointerUp: (e) => _onPointerEnd(e, viewportSize),
+                          onPointerCancel: (e) =>
+                              _onPointerEnd(e, viewportSize),
+                          child: CustomPaint(
+                            size: viewportSize,
+                            painter: _LiveScreenPainter(
+                              image: frame,
+                              touchPosition: _touchIndicatorPos,
+                              accentColor: scheme.primary,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  )
+                : _ViewportPlaceholder(
+                    key: const ValueKey<String>('placeholder'),
+                    service: widget.service,
+                    stream: stream,
+                    statusColor: widget.statusColor,
+                    scaleFactor: widget.scaleFactor,
+                    isClamped: widget.isClamped,
+                  ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _LiveScreenPainter extends CustomPainter {
+  const _LiveScreenPainter({
+    required this.image,
+    required this.touchPosition,
+    required this.accentColor,
+  });
+
+  final ui.Image image;
+  final Offset? touchPosition;
+  final Color accentColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final srcRect = Rect.fromLTWH(
+      0,
+      0,
+      image.width.toDouble(),
+      image.height.toDouble(),
+    );
+    final dstRect = Offset.zero & size;
+    final paint = Paint()..filterQuality = FilterQuality.none;
+    canvas.drawImageRect(image, srcRect, dstRect, paint);
+
+    final touch = touchPosition;
+    if (touch != null) {
+      final fillPaint = Paint()
+        ..color = accentColor.withValues(alpha: 0.35)
+        ..style = PaintingStyle.fill;
+      final ringPaint = Paint()
+        ..color = accentColor.withValues(alpha: 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8;
+      canvas.drawCircle(touch, 6, fillPaint);
+      canvas.drawCircle(touch, 11, ringPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LiveScreenPainter oldDelegate) {
+    return !identical(oldDelegate.image, image) ||
+        oldDelegate.touchPosition != touchPosition ||
+        oldDelegate.accentColor != accentColor;
+  }
+}
+
+class _ViewportPlaceholder extends StatelessWidget {
+  const _ViewportPlaceholder({
+    super.key,
+    required this.service,
+    required this.stream,
+    required this.statusColor,
+    required this.scaleFactor,
+    required this.isClamped,
+  });
+
+  final EmulatorProcessService service;
+  final ScreenStreamSource stream;
+  final Color statusColor;
+  final int scaleFactor;
+  final bool isClamped;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final state = service.state;
+    final isConnecting = stream.status == ScreenStreamStatus.connecting ||
+        stream.status == ScreenStreamStatus.reconnecting;
+    final headline = state == EmulatorState.running && isConnecting
+        ? 'Connecting to live\nADB framebuffer...'
+        : '240×320 LDPI Display\n(${state.label})';
 
     return Container(
       decoration: BoxDecoration(
@@ -624,7 +979,7 @@ class _ViewportOverlay extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          if (state.isBusy)
+          if (state.isBusy || isConnecting)
             SizedBox(
               width: 26,
               height: 26,
@@ -643,7 +998,7 @@ class _ViewportOverlay extends StatelessWidget {
             ),
           const SizedBox(height: 10),
           Text(
-            'Ready for M2.2\nlive fb0 stream',
+            headline,
             textAlign: TextAlign.center,
             style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w600,
@@ -652,7 +1007,7 @@ class _ViewportOverlay extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            service.statusDetail,
+            stream.lastError ?? service.statusDetail,
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,

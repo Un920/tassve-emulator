@@ -57,6 +57,23 @@ void main() {
       );
       expect(QemuConsoleProtocol.requiresAuth('OK\r\n'), isFalse);
     });
+
+    test('formats touch down, move, and up with coordinate clamping', () {
+      expect(
+        QemuConsoleProtocol.formatTouchDown(120, 240),
+        'event send EV_ABS:ABS_X:120 EV_ABS:ABS_Y:240 '
+        'EV_KEY:BTN_TOUCH:1 EV_SYN:0:0',
+      );
+      expect(
+        QemuConsoleProtocol.formatTouchMove(-10, 999),
+        'event send EV_ABS:ABS_X:0 EV_ABS:ABS_Y:319 EV_SYN:0:0',
+      );
+      expect(
+        QemuConsoleProtocol.formatTouchUp(999, -5),
+        'event send EV_ABS:ABS_X:239 EV_ABS:ABS_Y:0 '
+        'EV_KEY:BTN_TOUCH:0 EV_SYN:0:0',
+      );
+    });
   });
 
   group('QemuConsoleClient loopback', () {
@@ -149,6 +166,66 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('serializes concurrent touch, key, and ping commands in FIFO order', () async {
+      final received = <String>[];
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+
+      final serverSub = server.listen((socket) {
+        socket.write(
+          'Android Console: Authentication required\r\n'
+          'Android Console: type \'help\' for a list of commands\r\n',
+        );
+        var buf = '';
+        socket.listen((chunk) {
+          buf += ascii.decode(chunk);
+          while (buf.contains('\n')) {
+            final idx = buf.indexOf('\n');
+            final line = buf.substring(0, idx).trim();
+            buf = buf.substring(idx + 1);
+            if (line.isEmpty) continue;
+            received.add(line);
+            final delayMs = line.contains('BTN_TOUCH:1') ? 25 : 5;
+            Future<void>.delayed(Duration(milliseconds: delayMs), () {
+              if (line == 'avd status') {
+                socket.write('virtual device is running\r\nOK\r\n');
+              } else {
+                socket.write('OK\r\n');
+              }
+            });
+          }
+        });
+      });
+      addTearDown(serverSub.cancel);
+
+      final client = QemuConsoleClient(
+        host: InternetAddress.loopbackIPv4.address,
+        port: server.port,
+        tokenLoader: () async => 'fifo-token',
+      );
+      addTearDown(client.dispose);
+
+      final results = await Future.wait(<Future<QemuConsoleResponse>>[
+        client.touchDown(10, 20),
+        client.touchMove(30, 40),
+        client.touchMove(50, 60),
+        client.sendKeyDown(HardwareButton.menu),
+        client.avdStatus(),
+        client.touchUp(50, 60),
+      ]);
+
+      expect(results.every((r) => r.ok), isTrue);
+      expect(received, <String>[
+        'auth fifo-token',
+        'event send EV_ABS:ABS_X:10 EV_ABS:ABS_Y:20 EV_KEY:BTN_TOUCH:1 EV_SYN:0:0',
+        'event send EV_ABS:ABS_X:30 EV_ABS:ABS_Y:40 EV_SYN:0:0',
+        'event send EV_ABS:ABS_X:50 EV_ABS:ABS_Y:60 EV_SYN:0:0',
+        'event send EV_KEY:KEY_MENU:1 EV_SYN:0:0',
+        'avd status',
+        'event send EV_ABS:ABS_X:50 EV_ABS:ABS_Y:60 EV_KEY:BTN_TOUCH:0 EV_SYN:0:0',
+      ]);
     });
   });
 }

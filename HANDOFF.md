@@ -111,9 +111,30 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
   - `AnimatedSwitcher` workspace: balanced 2×2 `Dashboard` (no vertical scroll at 16:9; custom-painted radial gauges for CPU Load and RAM Budget with `70 MB` marker vs `340 MB` floor, Storage bars, Active Session), `Logcat`, `Checkpoints`, `Tools` (live QEMU `:5554` ping).
 - **Disk budget after M2.1:** `..\artifacts\` `1,603.09 MB` (`1.566 GB`), `emulator-ui\build\` `323.89 MB` (gitignored), `C:\` `12.89 GB` free.
 
-## 7. Exact Next Atomic Step (M2.2)
+## 7. Completed in M2.2 (Live Screen Streaming, Touch/Swipe Input & 1-Click Screenshots)
 
-1. Implement live RGB565 `/dev/graphics/fb0` screen streaming into the `PhoneStage` viewport (handle double-buffered `pan` y-offset `0` or `320`, `stride=480`, `153,600 bytes/frame`).
-2. Wire click/drag touch input on the `240x320` viewport to `/dev/input/event0` (or QEMU console / ADB input).
-3. Add 1-click screenshot capture (via `screencap -p` -> `adb pull`, since API 15 lacks `exec-out`).
-4. Do **not** touch `..\backups\`, `..\artifacts\downloads\`, or `C:\Users\Un9\AppData\Local\Android\Sdk`.
+- **Screen streaming (`emulator-ui/lib/services/screen_stream_service.dart`):**
+  - `ScreenStreamSource` abstract interface + `AdbFramebufferClient` pure Dart TCP client (`127.0.0.1:5037`, `host:transport:<serial>` -> `framebuffer:`).
+  - Verified `fbinfo` header (`version=1`, `52 bytes`, 13 LE `uint32`s): `bpp=16` (`RGB565`), `size=153600`, `width=240`, `height=320`, `R:11/5`, `G:5/6`, `B:0/5`, `A:0/0`. Streams immediately with no 1-byte ack and closes after each frame.
+  - Supports RGB565, 32-bit RGBA8888, BGRA8888 (and generic bitfield fallback) into reusable buffers with exact `bytesEqual` frame deduplication so idle screens skip `ui.decodeImageFromPixels`.
+  - Strict `ui.Image.dispose()` hygiene on swap, late decode, stop, and dispose; automatic lifecycle wired to `EmulatorProcessService` (`Running` -> start, non-`Running`/Stop/Exit -> stop); backoff auto-recovery on socket hiccups.
+  - Measured performance: Python probe `6.14 fps` (`136.0–207.4 ms`); live Dart client `4.82–5.49 fps` (`decodeMs: 14.49–15.02 ms`).
+- **Touch & drag input (`emulator-ui/lib/services/qemu_console_client.dart`, `lib/ui/widgets/phone_stage.dart`):**
+  - Added `touchDown(x, y)`, `touchMove(x, y)`, and `touchUp(x, y)` sharing `_serialQueue` with `tcpNoDelay: true`.
+  - Verified QEMU1 sequence on `/dev/input/event0` (`qwerty2`):
+    - Down: `event send EV_ABS:ABS_X:<x> EV_ABS:ABS_Y:<y> EV_KEY:BTN_TOUCH:1 EV_SYN:0:0`
+    - Move: `event send EV_ABS:ABS_X:<x> EV_ABS:ABS_Y:<y> EV_SYN:0:0`
+    - Up: `event send EV_ABS:ABS_X:<x> EV_ABS:ABS_Y:<y> EV_KEY:BTN_TOUCH:0 EV_SYN:0:0`
+  - `ViewportCoordinateMapper.mapLocalToAndroid` clamps local viewport coords to `0..239 x 0..319`.
+  - `_InteractivePhoneViewport` crossfades (`AnimatedSwitcher`) from placeholder into crisp `FilterQuality.none` `CustomPainter`, throttles move events (`>= 25 ms` & `>= 2 px`), draws a subtle accent touch dot/ring, and shows live stream telemetry (`Live • 240×320 • X.X fps`) in the bottom status strip.
+- **1-click PNG screenshots (`emulator-ui/lib/services/screenshot_service.dart`):**
+  - Encodes active `ui.Image` directly via `toByteData(format: ui.ImageByteFormat.png)` into `..\artifacts\screenshots\tassve_YYYYMMDD_HHMMSS.png` (outside Git, auto-created, non-colliding suffix).
+  - Wired to both the `PhoneStage` top bar icon button and the `ToolsTab` stream/screenshot card, with a floating Material 3 `SnackBar` and "Open Folder" Explorer action.
+- **Verified gates:** `flutter analyze` (0 issues), `flutter test` (`25/25` passed), `flutter build windows --debug` (succeeded), live E2E (`LIVE_SWIPE_DIFF=68.80%`, `LIVE_KEY_OK=true latencyMs=2`, valid `240x320` PNG `42,170 bytes`, `ORPHAN_EMU=NONE`).
+
+## 8. Exact Next Atomic Step (M2.3)
+
+1. Build a single persistent 1 Hz ADB telemetry pipe feeding live Dashboard gauges/sparklines (CPU `/proc/stat`, RAM `/proc/meminfo` + `dumpsys meminfo` with `70 MB` virtual GPU reserve marker, and storage `df`).
+2. Implement filterable live `adb -s <serial> logcat` streaming in `LogcatTab` (level chips, search, tag filter, clear/export).
+3. Wire `CheckpointsTab` directly to `scripts/checkpoint_avd.ps1` (`list` / `save` / `restore`) with offline emulator guard.
+4. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `pubspec.yaml` dependency-free.
