@@ -16,8 +16,7 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
 ## 2. Host Environment Audit (Read-Only, 2026-12-26)
 
 - **OS:** Windows 10 (`10.0.19045`)
-- **Workspace drive (`C:\`):** **4.06 GB free** / `465.15 GB` total (`461.09 GB` used)
-  - **Warning:** Much tighter than the ~10 GB planning assumption. Confirm artifact placement with the user before downloading M1.2 binaries.
+- **Workspace drive (`C:\`):** **11.79 GB free** after M1.2 setup (user freed space; total `..\artifacts\` usage is **1,574.17 MB / 1.537 GB**, under the `2.5 GB` budget).
 - **Other host drives:**
   - `F:\` — `909.64 GB` free / `931.51 GB` total
   - `I:\` — `27.93 GB` free / `28.9 GB` total
@@ -48,8 +47,30 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
 - Completed read-only host environment audit and verified `origin` remote connectivity.
 - Committed and pushed initial scaffolding to `origin main` as `chore(m1.1): initialize tassve-workbench scaffolding and handoff docs`.
 
-## 4. Exact Next Atomic Step (M1.2)
+## 4. Completed in M1.2
 
-1. Confirm with the user whether to store isolated M1.2 artifacts in `C:\Users\Un9\Desktop\GT-S5570I\artifacts` (only `4.06 GB` free on `C:\`) or offload to `F:\` (`909.64 GB` free), keeping total project usage under `2.5 GB`.
-2. Download standalone **Android Emulator `28.0.25`** (Windows, QEMU1) and minimal **Android 4.0.3 (`android-15`) ARM EABI goldfish** system image plus required minimal SDK metadata into the isolated off-Git folder.
-3. Create a constrained AVD (`240x320`, `120 dpi`, `hw.ramSize=270`), boot headless with QEMU1 (`-engine classic`), and verify `adb devices` plus `adb shell getprop sys.boot_completed` returns `1`.
+- Assembled isolated legacy SDK at `..\artifacts\legacy-sdk\` (without modifying `C:\Users\Un9\AppData\Local\Android\Sdk`):
+  - `emulator\` from official `emulator-windows-5395263.zip` (Emulator `28.0.25`, QEMU1 `emulator-arm.exe`, `mksdcard.exe`).
+  - `system-images\android-15\default\armeabi-v7a\` from official `https://dl.google.com/android/repository/sys-img/android/sysimg_armv7a-15_r02.zip` (`system.img` = `165.22 MB`; top-level `repository/sysimg_armv7a-15_r02.zip` URL returned HTTP 404).
+  - `platforms\android-15\` from official `android-15_r05.zip` (archive extracted as `android-4.0.4`, renamed to `android-15`).
+  - `platform-tools\` copied from `C:\Program Files (x86)\ADB and Fastboot++\` (`adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, ADB `33.0.3-8952118`).
+  - Deleted the 3 downloaded Google ZIPs after extraction (4 pre-existing user files in `..\artifacts\downloads\` untouched).
+- Created constrained AVD `tassve_ics_base` in `..\artifacts\avd\` (UTF-8 without BOM):
+  - `hw.cpu.arch=arm`, `hw.cpu.ncore=1`, `hw.ramSize=270`, `vm.heapSize=48`, `240x320` @ `120 dpi`, `hw.mainKeys=yes`, `hw.dPad=yes`, `hw.keyboard=yes`, `disk.dataPartition.size=180M`, `512M` FAT32 `sdcard.img`.
+- Added lifecycle scripts (process-local env vars only; never modify global Windows env):
+  - Launch (headless): `.\scripts\launch_emu.ps1` (supports `-Gui`, `-WipeData`, `-Port 5554`). Logs to `..\artifacts\emu_boot.log`.
+  - Stop: `.\scripts\stop_emu.ps1` (supports `-Port 5554`, `-TimeoutSeconds 20`). Kills only isolated processes under `..\artifacts\legacy-sdk\emulator\` on fallback and disconnects `127.0.0.1:5555`.
+- **Verified working QEMU1 flags:** `-avd tassve_ics_base -engine classic -port 5554 -memory 270 -gpu off -no-audio -no-boot-anim -sdcard <avd>\sdcard.img -no-window`
+- **Observed quirks / fixes:**
+  - `cmd.exe /c` inside `launch_emu.ps1` requires outer wrapping quotes around the full command + redirection string (`""...""`).
+  - Emulator `28.0.25` enforces a `340 MB` minimum RAM floor in `hardware-qemu.ini` even with `hw.ramSize=270` and `-memory 270` (`MemTotal: 341560 kB`).
+  - ADB `33.0.3` did not auto-register `emulator-5554` (while USB device `0123456789ABCDEF` was attached); `adb connect 127.0.0.1:5555` attaches cleanly. Booted to `sys.boot_completed=1` (`Launcher2`) in `42s`, `uid=0(root)`, SDK `15`, `240x320`.
+  - `goldfish_fb_pan_display: timeout wating for base update` appears in kernel log under `-gpu off -no-window`, without blocking boot.
+  - `mmcblk0` (`512 MiB`) is detected by kernel, but `df` did not show `/mnt/sdcard` mounted automatically on this headless `r02` boot.
+  - Host `adb` calls inside scripts with `$ErrorActionPreference = 'Stop'` fail on stderr messages like `device not found`; use `Continue` when polling ADB.
+
+## 5. Exact Next Atomic Step (M1.3)
+
+1. Run `.\scripts\launch_emu.ps1`, attach via `adb connect 127.0.0.1:5555` if `emulator-5554` is not auto-listed, and capture unmodified baseline telemetry (cold boot time, RAM, `/system` and `/data` usage, `dalvik.vm.heapsize`, idle CPU, and `/mnt/sdcard` mount state).
+2. Capture a clean baseline framebuffer screenshot (`240x320`) and save a clean baseline AVD snapshot before any M3 modifications.
+3. Populate the Baseline Metrics table in `PROJECT_STATUS.md` and update `HANDOFF.md`.

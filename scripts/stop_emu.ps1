@@ -1,0 +1,69 @@
+[CmdletBinding()]
+param(
+    [int]$Port = 5554,
+    [int]$TimeoutSeconds = 20
+)
+
+$ErrorActionPreference = 'Stop'
+
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$ArtifactsDir = Join-Path (Split-Path -Parent $RepoRoot) 'artifacts'
+$SdkRoot = Join-Path $ArtifactsDir 'legacy-sdk'
+$EmuDir = Join-Path $SdkRoot 'emulator'
+$AdbExe = Join-Path $SdkRoot 'platform-tools\adb.exe'
+if (-not (Test-Path $AdbExe)) {
+    $AdbExe = 'adb'
+}
+$Serial = "emulator-$Port"
+$AdbPort = $Port + 1
+$TcpSerial = "127.0.0.1:$AdbPort"
+
+function Get-IsolatedEmulatorProcesses {
+    Get-CimInstance Win32_Process | Where-Object {
+        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($EmuDir, [System.StringComparison]::OrdinalIgnoreCase)
+    }
+}
+
+$adbList = (& $AdbExe devices 2>$null | Out-String)
+if ($adbList -match [regex]::Escape($Serial)) {
+    Write-Output "Sending emu kill to $Serial..."
+    & $AdbExe -s $Serial emu kill 2>&1 | ForEach-Object { Write-Output $_ }
+} elseif ($adbList -match [regex]::Escape($TcpSerial)) {
+    Write-Output "Sending emu kill to $TcpSerial..."
+    & $AdbExe -s $TcpSerial emu kill 2>&1 | ForEach-Object { Write-Output $_ }
+} else {
+    Write-Output "$Serial not listed in adb devices; checking isolated emulator processes..."
+}
+
+$deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+while ((Get-Date) -lt $deadline) {
+    $adbNow = (& $AdbExe devices 2>$null | Out-String)
+    $inAdb = ($adbNow -match [regex]::Escape($Serial)) -or ($adbNow -match [regex]::Escape($TcpSerial))
+    $procs = @(Get-IsolatedEmulatorProcesses)
+    if (-not $inAdb -and $procs.Count -eq 0) {
+        Write-Output "Emulator $Serial stopped cleanly."
+        exit 0
+    }
+    if ($adbNow -match [regex]::Escape($TcpSerial) -and $procs.Count -eq 0) {
+        & $AdbExe disconnect $TcpSerial 2>$null | Out-Null
+    }
+    Start-Sleep -Seconds 1
+}
+
+$remaining = @(Get-IsolatedEmulatorProcesses)
+if ($remaining.Count -gt 0) {
+    Write-Warning "Graceful shutdown timed out after ${TimeoutSeconds}s; terminating isolated emulator process(es)..."
+    foreach ($p in $remaining) {
+        Write-Output "Stopping PID $($p.ProcessId): $($p.ExecutablePath)"
+        Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Seconds 2
+}
+
+$stillRunning = @(Get-IsolatedEmulatorProcesses)
+if ($stillRunning.Count -gt 0) {
+    throw "Failed to stop isolated emulator process(es): $($stillRunning.ProcessId -join ', ')"
+}
+
+& $AdbExe disconnect $TcpSerial 2>$null | Out-Null
+Write-Output "Emulator $Serial stopped."
