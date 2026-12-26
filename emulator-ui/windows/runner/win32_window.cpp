@@ -1,5 +1,7 @@
 #include "win32_window.h"
 
+#include <algorithm>
+#include <cmath>
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
@@ -54,6 +56,21 @@ void EnableFullDpiSupportIfAvailable(HWND hwnd) {
 }
 
 }  // namespace
+
+constexpr int kMinClientWidth = 1120;
+constexpr int kMinClientHeight = 630;
+constexpr double kClientAspectRatio = 16.0 / 9.0;
+
+void GetNonClientDelta(HWND hwnd, LONG* out_width, LONG* out_height) {
+  RECT window_rect{};
+  RECT client_rect{};
+  GetWindowRect(hwnd, &window_rect);
+  GetClientRect(hwnd, &client_rect);
+  *out_width = (window_rect.right - window_rect.left) -
+               (client_rect.right - client_rect.left);
+  *out_height = (window_rect.bottom - window_rect.top) -
+                (client_rect.bottom - client_rect.top);
+}
 
 // Manages the Win32Window's window class registration.
 class WindowClassRegistrar {
@@ -134,10 +151,17 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
+  // Treat `size` as the exact client area so the launch window is strictly 16:9.
+  RECT desired_client = {0, 0, Scale(size.width, scale_factor),
+                         Scale(size.height, scale_factor)};
+  AdjustWindowRectEx(&desired_client, WS_OVERLAPPEDWINDOW, FALSE, 0);
+  const int window_width = desired_client.right - desired_client.left;
+  const int window_height = desired_client.bottom - desired_client.top;
+
   HWND window = CreateWindow(
       window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      window_width, window_height,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -197,6 +221,104 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
+    case WM_GETMINMAXINFO: {
+      auto mmi = reinterpret_cast<MINMAXINFO*>(lparam);
+      HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+      double scale_factor = dpi / 96.0;
+      LONG nc_w = 0;
+      LONG nc_h = 0;
+      if (window_handle_ != nullptr) {
+        GetNonClientDelta(hwnd, &nc_w, &nc_h);
+      }
+      if (nc_w <= 0 || nc_h <= 0) {
+        RECT probe = {0, 0, 100, 100};
+        AdjustWindowRectEx(&probe, WS_OVERLAPPEDWINDOW, FALSE, 0);
+        nc_w = (probe.right - probe.left) - 100;
+        nc_h = (probe.bottom - probe.top) - 100;
+      }
+      mmi->ptMinTrackSize.x = Scale(kMinClientWidth, scale_factor) + nc_w;
+      mmi->ptMinTrackSize.y = Scale(kMinClientHeight, scale_factor) + nc_h;
+      return 0;
+    }
+
+    case WM_SIZING: {
+      auto rect = reinterpret_cast<RECT*>(lparam);
+      LONG nc_w = 0;
+      LONG nc_h = 0;
+      GetNonClientDelta(hwnd, &nc_w, &nc_h);
+
+      HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+      double scale_factor = dpi / 96.0;
+      const LONG min_cw = Scale(kMinClientWidth, scale_factor);
+      const LONG min_ch = Scale(kMinClientHeight, scale_factor);
+
+      LONG client_w = std::max(min_cw, (rect->right - rect->left) - nc_w);
+      LONG client_h = std::max(min_ch, (rect->bottom - rect->top) - nc_h);
+
+      switch (wparam) {
+        case WMSZ_LEFT:
+        case WMSZ_RIGHT:
+          client_h = std::max(
+              min_ch,
+              static_cast<LONG>(std::lround(client_w / kClientAspectRatio)));
+          client_w = static_cast<LONG>(std::lround(client_h * kClientAspectRatio));
+          rect->bottom = rect->top + client_h + nc_h;
+          if (wparam == WMSZ_LEFT) {
+            rect->left = rect->right - client_w - nc_w;
+          } else {
+            rect->right = rect->left + client_w + nc_w;
+          }
+          break;
+
+        case WMSZ_TOP:
+        case WMSZ_BOTTOM:
+          client_w = std::max(
+              min_cw,
+              static_cast<LONG>(std::lround(client_h * kClientAspectRatio)));
+          client_h = static_cast<LONG>(std::lround(client_w / kClientAspectRatio));
+          rect->right = rect->left + client_w + nc_w;
+          if (wparam == WMSZ_TOP) {
+            rect->top = rect->bottom - client_h - nc_h;
+          } else {
+            rect->bottom = rect->top + client_h + nc_h;
+          }
+          break;
+
+        case WMSZ_TOPLEFT:
+        case WMSZ_TOPRIGHT:
+        case WMSZ_BOTTOMLEFT:
+        case WMSZ_BOTTOMRIGHT: {
+          if (client_w > client_h * kClientAspectRatio) {
+            client_h = std::max(
+                min_ch,
+                static_cast<LONG>(std::lround(client_w / kClientAspectRatio)));
+            client_w =
+                static_cast<LONG>(std::lround(client_h * kClientAspectRatio));
+          } else {
+            client_w = std::max(
+                min_cw,
+                static_cast<LONG>(std::lround(client_h * kClientAspectRatio)));
+            client_h =
+                static_cast<LONG>(std::lround(client_w / kClientAspectRatio));
+          }
+          if (wparam == WMSZ_TOPLEFT || wparam == WMSZ_BOTTOMLEFT) {
+            rect->left = rect->right - client_w - nc_w;
+          } else {
+            rect->right = rect->left + client_w + nc_w;
+          }
+          if (wparam == WMSZ_TOPLEFT || wparam == WMSZ_TOPRIGHT) {
+            rect->top = rect->bottom - client_h - nc_h;
+          } else {
+            rect->bottom = rect->top + client_h + nc_h;
+          }
+          break;
+        }
+      }
+      return TRUE;
+    }
+
     case WM_SIZE: {
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {

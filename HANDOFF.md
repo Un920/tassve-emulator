@@ -104,9 +104,11 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
   - Home: `KEY_HOME` (Linux `102`, API `3`)
   - Back: `KEY_BACK` (Linux `158`, API `4`)
   - **Important quirk:** QEMU1 `event codes EV_SYN` has no string aliases — `EV_SYN:SYN_REPORT:0` fails with `KO:`; always use numeric `EV_SYN:0:0`.
-- **UI Shell (`emulator-ui/lib/theme/` & `lib/ui/`):**
-  - Default Dark mode + `#8E16DE` purple seed; Theme Changer dialog (Dark/Light toggle, 6 curated swatches, custom 6-digit hex input with live preview).
-  - Compact `NavigationRail` + always-pinned GT-S5570I phone stage (`2x`/`3x` clamped `3:4` viewport, 6 tactile press/release hardware buttons) + `AnimatedSwitcher` workspace (`Dashboard`, `Logcat`, `Checkpoints`, `Tools` with live QEMU `:5554` ping).
+- **UI Shell (`emulator-ui/lib/theme/`, `lib/ui/`, `windows/runner/`):**
+  - Default Dark mode + `#8E16DE` purple seed with `DynamicSchemeVariant.fidelity`; Theme Changer dialog (Dark/Light toggle, 6 curated swatches, custom 6-digit hex input with live preview).
+  - Native Win32 16:9 client-area lock: launches at `1280x720`, enforces `1120x630` minimum (`WM_GETMINMAXINFO`), locks all 8 drag edges/corners (`WM_SIZING`, default Flutter icon kept).
+  - Compact `NavigationRail` + always-pinned GT-S5570I phone stage (`2x`/`3x` clamped `3:4` viewport, accent rim, 6 tactile press/release hardware buttons, slim status strip underneath bezel so M2.2 `fb0` stays unobstructed) + desktop keyboard shortcuts (`Esc` Back, `Home` Home, `M` Menu, `P` Power, `↑`/`=`/`+` Vol+, `↓`/`-` Vol−; disabled during `EditableText` focus).
+  - `AnimatedSwitcher` workspace: balanced 2×2 `Dashboard` (no vertical scroll at 16:9; custom-painted radial gauges for CPU Load and RAM Budget with `70 MB` marker vs `340 MB` floor, Storage bars, Active Session), `Logcat`, `Checkpoints`, `Tools` (live QEMU `:5554` ping).
 - **Disk budget after M2.1:** `..\artifacts\` `1,603.09 MB` (`1.566 GB`), `emulator-ui\build\` `323.89 MB` (gitignored), `C:\` `12.89 GB` free.
 
 ## 7. Exact Next Atomic Step (M2.2)

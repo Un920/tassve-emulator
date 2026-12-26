@@ -62,7 +62,12 @@ Last updated: 2026-12-27 (Milestone 2.1 complete — Flutter Material 3 workbenc
     - Home: `KEY_HOME` (Linux `102`, API `3`)
     - Back: `KEY_BACK` (Linux `158`, API `4`)
     - Sync terminator: `EV_SYN:0:0` (`EV_SYN:SYN_REPORT:0` rejected by QEMU1: no aliases defined for `EV_SYN`)
-  - Gates passed: `flutter analyze` (0 issues), `flutter test` (11/11 passed), `flutter build windows --debug` (succeeded), live Dart `QemuConsoleClient` verification (6/6 buttons + `avd status` `OK`, 0 leftover emulator processes).
+  - Gates passed: `flutter analyze` (0 issues), `flutter test` (12/12 passed), `flutter build windows --debug` (succeeded), live Dart `QemuConsoleClient` verification (6/6 buttons + `avd status` `OK`, 0 leftover emulator processes).
+  - **M2.1 UI & Window Polish:**
+    - Balanced 2×2 `DashboardTab` grid (zero scrolling at 16:9): custom-painted animated radial arc gauges for CPU Load (`9%`, BCM21553/ARMv6/1 Core/832 MHz chips, Usr/Sys/Idle pills, M2.3 sparkline bar) and RAM Budget (`126 MB PSS / 270 MB cap` with amber `70 MB` virtual GPU headroom marker vs `340 MB` QEMU1 floor), compact Storage bars, and Active Session summary.
+    - Vivid accent theming via `DynamicSchemeVariant.fidelity` across Dark/Light themes (active `NavigationRail` pill, `2x`/`3x` toggle, radial gauges, progress bars, card icon badges/borders, and accent-rimmed phone viewport; green strictly on `Running` status pill).
+    - Native Win32 16:9 client-area aspect-ratio lock (`win32_window.cpp` `WM_SIZING` across all 8 edges/corners + `WM_GETMINMAXINFO` min `1120x630`, default launch client area `1280x720`; default Flutter icon kept).
+    - M2.2-ready bezel & input: slim QEMU console feedback strip moved below bezel (viewport stays clear for `fb0`), plus desktop keyboard shortcuts (`Esc` Back, `Home` Home, `M` Menu, `P` Power, `↑`/`=`/`+` Vol+, `↓`/`-` Vol−; auto-disabled while typing in a `TextField`).
 - [ ] **M2.2 — Live Framebuffer & Touch Input (PENDING):** RGB565 `/dev/graphics/fb0` streaming, click/drag touch input, 1-click screenshot.
 - [ ] **M2.3 — Live Telemetry, Logcat & Checkpoints UI (PENDING):** Live CPU/RAM/storage stats, filtered `logcat` stream, and checkpoint save/restore controls.
 

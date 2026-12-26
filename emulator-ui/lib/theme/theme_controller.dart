@@ -61,9 +61,11 @@ class ThemeController extends ChangeNotifier {
   String get seedHex => formatHexColor(_seedColor);
 
   ThemeData buildTheme(Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
     final scheme = ColorScheme.fromSeed(
       seedColor: _seedColor,
       brightness: brightness,
+      dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
     );
     return ThemeData(
       useMaterial3: true,
@@ -72,29 +74,62 @@ class ThemeController extends ChangeNotifier {
       scaffoldBackgroundColor: scheme.surface,
       cardTheme: CardThemeData(
         elevation: 0,
-        color: scheme.surfaceContainerLow,
+        color: isDark
+            ? Color.alphaBlend(
+                scheme.primary.withValues(alpha: 0.04),
+                scheme.surfaceContainerLow,
+              )
+            : Color.alphaBlend(
+                scheme.primary.withValues(alpha: 0.025),
+                scheme.surfaceContainerLow,
+              ),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(18),
           side: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: 0.45),
+            color: scheme.primary.withValues(alpha: isDark ? 0.24 : 0.18),
           ),
         ),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: scheme.surfaceContainerLowest,
-        indicatorColor: scheme.primaryContainer,
-        selectedIconTheme: IconThemeData(color: scheme.onPrimaryContainer),
+        indicatorColor: scheme.primary,
+        selectedIconTheme: IconThemeData(color: scheme.onPrimary),
         unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
         selectedLabelTextStyle: TextStyle(
-          color: scheme.onSurface,
+          color: scheme.primary,
           fontSize: 11,
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w700,
         ),
         unselectedLabelTextStyle: TextStyle(
           color: scheme.onSurfaceVariant,
           fontSize: 11,
           fontWeight: FontWeight.w500,
         ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return scheme.primary;
+            }
+            return null;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return scheme.onPrimary;
+            }
+            return scheme.onSurfaceVariant;
+          }),
+          side: WidgetStatePropertyAll(
+            BorderSide(
+              color: scheme.primary.withValues(alpha: isDark ? 0.4 : 0.3),
+            ),
+          ),
+        ),
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: scheme.primary,
+        linearTrackColor: scheme.primary.withValues(alpha: 0.14),
       ),
     );
   }

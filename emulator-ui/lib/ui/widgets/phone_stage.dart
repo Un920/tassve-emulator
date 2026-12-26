@@ -1,13 +1,43 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/emulator_process_service.dart';
 import '../../services/qemu_console_client.dart';
 
+/// Maps desktop keyboard keys to the 6 GT-S5570I hardware buttons.
+HardwareButton? hardwareButtonForLogicalKey(LogicalKeyboardKey key) {
+  if (key == LogicalKeyboardKey.escape) {
+    return HardwareButton.back;
+  }
+  if (key == LogicalKeyboardKey.home) {
+    return HardwareButton.home;
+  }
+  if (key == LogicalKeyboardKey.keyM) {
+    return HardwareButton.menu;
+  }
+  if (key == LogicalKeyboardKey.keyP) {
+    return HardwareButton.power;
+  }
+  if (key == LogicalKeyboardKey.arrowUp ||
+      key == LogicalKeyboardKey.equal ||
+      key == LogicalKeyboardKey.add ||
+      key == LogicalKeyboardKey.numpadAdd) {
+    return HardwareButton.volumeUp;
+  }
+  if (key == LogicalKeyboardKey.arrowDown ||
+      key == LogicalKeyboardKey.minus ||
+      key == LogicalKeyboardKey.numpadSubtract) {
+    return HardwareButton.volumeDown;
+  }
+  return null;
+}
+
 /// Always-pinned left GT-S5570I device stage with lifecycle controls,
-/// animated status pill, 2x/3x scale toggle, and 6 tactile QEMU hardware keys.
+/// animated status pill, 2x/3x scale toggle, 6 tactile QEMU hardware keys,
+/// desktop keyboard shortcuts, and a slim console status strip below the bezel.
 class PhoneStage extends StatefulWidget {
   const PhoneStage({
     super.key,
@@ -24,6 +54,7 @@ class _PhoneStageState extends State<PhoneStage>
     with SingleTickerProviderStateMixin {
   int _scaleFactor = 2; // 2x (480x640) or 3x (720x960)
   late final AnimationController _pulseController;
+  final Set<HardwareButton> _activeKeyboardButtons = <HardwareButton>{};
 
   @override
   void initState() {
@@ -32,12 +63,49 @@ class _PhoneStageState extends State<PhoneStage>
       vsync: this,
       duration: const Duration(milliseconds: 950),
     )..repeat(reverse: true);
+    HardwareKeyboard.instance.addHandler(_handleHardwareKey);
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleHardwareKey);
     _pulseController.dispose();
     super.dispose();
+  }
+
+  bool _isTextInputFocused() {
+    final focus = FocusManager.instance.primaryFocus;
+    final context = focus?.context;
+    if (context == null) {
+      return false;
+    }
+    if (context.widget is EditableText) {
+      return true;
+    }
+    return context.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  bool _handleHardwareKey(KeyEvent event) {
+    if (!mounted || _isTextInputFocused()) {
+      return false;
+    }
+    final button = hardwareButtonForLogicalKey(event.logicalKey);
+    if (button == null) {
+      return false;
+    }
+    if (event is KeyDownEvent) {
+      if (_activeKeyboardButtons.add(button)) {
+        _sendKey(button, true);
+      }
+      return true;
+    }
+    if (event is KeyUpEvent) {
+      if (_activeKeyboardButtons.remove(button)) {
+        _sendKey(button, false);
+      }
+      return true;
+    }
+    return false;
   }
 
   Color _stateColor(BuildContext context, EmulatorState state) {
@@ -87,11 +155,13 @@ class _PhoneStageState extends State<PhoneStage>
             final desiredWidth = _scaleFactor == 2 ? 480.0 : 720.0;
             final desiredHeight = _scaleFactor == 2 ? 640.0 : 960.0;
 
-            const chromeHeight = 205.0;
-            const chromeWidth = 112.0;
+            const chromeHeight = 232.0;
+            const chromeWidth = 108.0;
 
-            final maxScreenHeight = math.max(240.0, constraints.maxHeight - chromeHeight);
-            final maxScreenWidth = math.max(180.0, constraints.maxWidth - chromeWidth);
+            final maxScreenHeight =
+                math.max(220.0, constraints.maxHeight - chromeHeight);
+            final maxScreenWidth =
+                math.max(165.0, constraints.maxWidth - chromeWidth);
 
             final widthScale = maxScreenWidth / desiredWidth;
             final heightScale = maxScreenHeight / desiredHeight;
@@ -103,7 +173,7 @@ class _PhoneStageState extends State<PhoneStage>
 
             return Container(
               color: scheme.surfaceContainerLowest,
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
               child: Column(
                 children: [
                   _TopControlBar(
@@ -121,7 +191,7 @@ class _PhoneStageState extends State<PhoneStage>
                       _scaleFactor = scale;
                     }),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   Expanded(
                     child: Center(
                       child: Row(
@@ -134,8 +204,9 @@ class _PhoneStageState extends State<PhoneStage>
                             children: [
                               _SideEdgeButton(
                                 label: 'VOL+',
-                                tooltip:
-                                    'Volume Up (${HardwareButton.volumeUp.evKeyName})',
+                                tooltip: 'Volume Up '
+                                    '(${HardwareButton.volumeUp.evKeyName}) '
+                                    '[↑ / +]',
                                 icon: Icons.volume_up,
                                 isLeft: true,
                                 onKeyChanged: (pressed) =>
@@ -144,8 +215,9 @@ class _PhoneStageState extends State<PhoneStage>
                               const SizedBox(height: 6),
                               _SideEdgeButton(
                                 label: 'VOL−',
-                                tooltip:
-                                    'Volume Down (${HardwareButton.volumeDown.evKeyName})',
+                                tooltip: 'Volume Down '
+                                    '(${HardwareButton.volumeDown.evKeyName}) '
+                                    '[↓ / −]',
                                 icon: Icons.volume_down,
                                 isLeft: true,
                                 onKeyChanged: (pressed) =>
@@ -157,18 +229,23 @@ class _PhoneStageState extends State<PhoneStage>
                           AnimatedContainer(
                             duration: const Duration(milliseconds: 280),
                             curve: Curves.easeOutCubic,
-                            padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
                             decoration: BoxDecoration(
                               color: const Color(0xFF141418),
-                              borderRadius: BorderRadius.circular(30),
+                              borderRadius: BorderRadius.circular(28),
                               border: Border.all(
-                                color: scheme.outlineVariant.withValues(alpha: 0.55),
+                                color: scheme.primary.withValues(alpha: 0.42),
                                 width: 1.5,
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.32),
-                                  blurRadius: 24,
+                                  color: scheme.primary.withValues(alpha: 0.14),
+                                  blurRadius: 20,
+                                  spreadRadius: 1,
+                                ),
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.34),
+                                  blurRadius: 22,
                                   offset: const Offset(0, 10),
                                 ),
                               ],
@@ -181,8 +258,8 @@ class _PhoneStageState extends State<PhoneStage>
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Container(
-                                      width: 44,
-                                      height: 5,
+                                      width: 40,
+                                      height: 4,
                                       decoration: BoxDecoration(
                                         color: const Color(0xFF2B2B33),
                                         borderRadius: BorderRadius.circular(4),
@@ -199,8 +276,9 @@ class _PhoneStageState extends State<PhoneStage>
                                     ),
                                   ],
                                 ),
-                                const SizedBox(height: 10),
+                                const SizedBox(height: 8),
                                 // Exact 240:320 (3:4) display viewport
+                                // Sleek accent rim (green stays strictly on Running pill)
                                 AnimatedContainer(
                                   duration: const Duration(milliseconds: 280),
                                   curve: Curves.easeOutCubic,
@@ -211,9 +289,17 @@ class _PhoneStageState extends State<PhoneStage>
                                         .withValues(alpha: 0.25),
                                     borderRadius: BorderRadius.circular(6),
                                     border: Border.all(
-                                      color: statusColor.withValues(alpha: 0.55),
-                                      width: 1.2,
+                                      color:
+                                          scheme.primary.withValues(alpha: 0.78),
+                                      width: 1.4,
                                     ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: scheme.primary
+                                            .withValues(alpha: 0.24),
+                                        blurRadius: 10,
+                                      ),
+                                    ],
                                   ),
                                   child: _ViewportOverlay(
                                     service: service,
@@ -222,7 +308,7 @@ class _PhoneStageState extends State<PhoneStage>
                                     isClamped: isClamped,
                                   ),
                                 ),
-                                const SizedBox(height: 10),
+                                const SizedBox(height: 8),
                                 // Bottom bezel hardware row: Menu, Home, Back
                                 SizedBox(
                                   width: screenWidth,
@@ -233,8 +319,9 @@ class _PhoneStageState extends State<PhoneStage>
                                       _BottomBezelButton(
                                         icon: Icons.menu,
                                         label: 'Menu',
-                                        tooltip:
-                                            'Menu (${HardwareButton.menu.evKeyName})',
+                                        tooltip: 'Menu '
+                                            '(${HardwareButton.menu.evKeyName}) '
+                                            '[M]',
                                         isHome: false,
                                         onKeyChanged: (pressed) =>
                                             _sendKey(HardwareButton.menu, pressed),
@@ -242,8 +329,9 @@ class _PhoneStageState extends State<PhoneStage>
                                       _BottomBezelButton(
                                         icon: Icons.home_outlined,
                                         label: 'Home',
-                                        tooltip:
-                                            'Home (${HardwareButton.home.evKeyName})',
+                                        tooltip: 'Home '
+                                            '(${HardwareButton.home.evKeyName}) '
+                                            '[Home]',
                                         isHome: true,
                                         onKeyChanged: (pressed) =>
                                             _sendKey(HardwareButton.home, pressed),
@@ -251,8 +339,9 @@ class _PhoneStageState extends State<PhoneStage>
                                       _BottomBezelButton(
                                         icon: Icons.arrow_back_ios_new,
                                         label: 'Back',
-                                        tooltip:
-                                            'Back (${HardwareButton.back.evKeyName})',
+                                        tooltip: 'Back '
+                                            '(${HardwareButton.back.evKeyName}) '
+                                            '[Esc]',
                                         isHome: false,
                                         onKeyChanged: (pressed) =>
                                             _sendKey(HardwareButton.back, pressed),
@@ -269,8 +358,8 @@ class _PhoneStageState extends State<PhoneStage>
                             children: [
                               _SideEdgeButton(
                                 label: 'PWR',
-                                tooltip:
-                                    'Power (${HardwareButton.power.evKeyName})',
+                                tooltip: 'Power '
+                                    '(${HardwareButton.power.evKeyName}) [P]',
                                 icon: Icons.power_settings_new,
                                 isLeft: false,
                                 accentColor: const Color(0xFFEF4444),
@@ -283,12 +372,80 @@ class _PhoneStageState extends State<PhoneStage>
                       ),
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  // Slim dedicated status strip underneath bezel (keeps fb0 viewport clean)
+                  _ConsoleStatusStrip(service: service),
                 ],
               ),
             );
           },
         );
       },
+    );
+  }
+}
+
+class _ConsoleStatusStrip extends StatelessWidget {
+  const _ConsoleStatusStrip({required this.service});
+
+  final EmulatorProcessService service;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final hasError = service.lastError != null;
+    final text = hasError
+        ? service.lastError!
+        : (service.lastKeyEventSummary ??
+            'Keys: Esc Back • Home • M Menu • P Power • ↑/↓ Vol');
+    final isEvent = !hasError && service.lastKeyEventSummary != null;
+
+    return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(minHeight: 28),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: hasError
+            ? scheme.errorContainer.withValues(alpha: 0.45)
+            : (isEvent
+                ? scheme.primary.withValues(alpha: 0.14)
+                : scheme.surfaceContainerLow),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: hasError
+              ? scheme.error.withValues(alpha: 0.5)
+              : scheme.primary.withValues(alpha: isEvent ? 0.42 : 0.2),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            hasError
+                ? Icons.error_outline
+                : (isEvent ? Icons.bolt : Icons.keyboard_outlined),
+            size: 14,
+            color: hasError ? scheme.error : scheme.primary,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 160),
+              child: Text(
+                text,
+                key: ValueKey<String>(text),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontFamily: 'Consolas',
+                  fontSize: 10.5,
+                  color: hasError ? scheme.error : scheme.onSurface,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -327,32 +484,32 @@ class _TopControlBar extends StatelessWidget {
         state == EmulatorState.starting || state == EmulatorState.booting;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.45),
+          color: scheme.primary.withValues(alpha: 0.25),
         ),
       ),
       child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
+        spacing: 6,
+        runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         alignment: WrapAlignment.center,
         children: [
-          FilledButton.tonalIcon(
+          FilledButton.icon(
             onPressed: canStart ? onStart : null,
-            icon: const Icon(Icons.play_arrow, size: 18),
+            icon: const Icon(Icons.play_arrow, size: 17),
             label: const Text('Start'),
             style: FilledButton.styleFrom(
               visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 11),
             ),
           ),
           OutlinedButton.icon(
             onPressed: canStop ? onStop : null,
-            icon: const Icon(Icons.stop, size: 16),
+            icon: const Icon(Icons.stop, size: 15),
             label: const Text('Stop'),
             style: OutlinedButton.styleFrom(
               visualDensity: VisualDensity.compact,
@@ -362,13 +519,13 @@ class _TopControlBar extends StatelessWidget {
           IconButton.outlined(
             tooltip: 'Restart emulator',
             onPressed: canRestart ? onRestart : null,
-            icon: const Icon(Icons.refresh, size: 18),
+            icon: const Icon(Icons.refresh, size: 17),
             visualDensity: VisualDensity.compact,
           ),
-          // Animated status pill
+          // Animated status pill (green strictly on Running)
           AnimatedContainer(
             duration: const Duration(milliseconds: 240),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
             decoration: BoxDecoration(
               color: statusColor.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(20),
@@ -389,8 +546,8 @@ class _TopControlBar extends StatelessWidget {
                     return Transform.scale(
                       scale: scale,
                       child: Container(
-                        width: 8,
-                        height: 8,
+                        width: 7,
+                        height: 7,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: statusColor.withValues(alpha: opacity),
@@ -399,22 +556,22 @@ class _TopControlBar extends StatelessWidget {
                     );
                   },
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 Text(
                   state.label,
                   style: TextStyle(
                     color: statusColor,
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ],
             ),
           ),
-          // 2x / 3x viewport scale toggle
+          // 2x / 3x viewport scale toggle (vivid accent fill via theme)
           SegmentedButton<int>(
             showSelectedIcon: false,
-            style: ButtonStyle(
+            style: const ButtonStyle(
               visualDensity: VisualDensity.compact,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
@@ -456,9 +613,9 @@ class _ViewportOverlay extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            scheme.primaryContainer.withValues(alpha: 0.22),
+            scheme.primary.withValues(alpha: 0.14),
             scheme.surfaceContainerLowest,
-            scheme.secondaryContainer.withValues(alpha: 0.16),
+            scheme.primaryContainer.withValues(alpha: 0.18),
           ],
         ),
         borderRadius: BorderRadius.circular(5),
@@ -469,11 +626,11 @@ class _ViewportOverlay extends StatelessWidget {
         children: [
           if (state.isBusy)
             SizedBox(
-              width: 28,
-              height: 28,
+              width: 26,
+              height: 26,
               child: CircularProgressIndicator(
                 strokeWidth: 2.5,
-                color: statusColor,
+                color: scheme.primary,
               ),
             )
           else
@@ -481,8 +638,8 @@ class _ViewportOverlay extends StatelessWidget {
               state == EmulatorState.running
                   ? Icons.monitor_heart_outlined
                   : Icons.smartphone_outlined,
-              size: 32,
-              color: statusColor,
+              size: 30,
+              color: scheme.primary,
             ),
           const SizedBox(height: 10),
           Text(
@@ -503,14 +660,14 @@ class _ViewportOverlay extends StatelessWidget {
               color: scheme.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
               color: scheme.surfaceContainerHigh.withValues(alpha: 0.72),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.4),
+                color: scheme.primary.withValues(alpha: 0.3),
               ),
             ),
             child: Column(
@@ -531,47 +688,12 @@ class _ViewportOverlay extends StatelessWidget {
                   style: theme.textTheme.labelSmall?.copyWith(
                     fontFamily: 'Consolas',
                     color: scheme.primary,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ],
             ),
           ),
-          if (service.lastKeyEventSummary != null) ...[
-            const SizedBox(height: 10),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
-              child: Container(
-                key: ValueKey<String>(service.lastKeyEventSummary!),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: scheme.primary.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  service.lastKeyEventSummary!,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontFamily: 'Consolas',
-                    color: scheme.onSurface,
-                  ),
-                ),
-              ),
-            ),
-          ],
-          if (service.lastError != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              service.lastError!,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: scheme.error,
-              ),
-            ),
-          ],
         ],
       ),
     );
@@ -651,7 +773,7 @@ class _SideEdgeButton extends StatelessWidget {
     final radius = isLeft
         ? const BorderRadius.horizontal(left: Radius.circular(10))
         : const BorderRadius.horizontal(right: Radius.circular(10));
-    final fg = accentColor ?? scheme.onSurfaceVariant;
+    final fg = accentColor ?? scheme.primary;
 
     return _TactileHardwareButton(
       tooltip: tooltip,
@@ -659,19 +781,19 @@ class _SideEdgeButton extends StatelessWidget {
       borderRadius: radius,
       child: Container(
         width: 34,
-        height: 68,
+        height: 64,
         decoration: BoxDecoration(
           color: const Color(0xFF222229),
           borderRadius: radius,
           border: Border.all(
-            color: (accentColor ?? scheme.outlineVariant).withValues(alpha: 0.45),
+            color: (accentColor ?? scheme.primary).withValues(alpha: 0.45),
           ),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(icon, size: 15, color: fg),
-            const SizedBox(height: 3),
+            const SizedBox(height: 2),
             Text(
               label,
               style: TextStyle(
@@ -713,16 +835,16 @@ class _BottomBezelButton extends StatelessWidget {
       onKeyChanged: onKeyChanged,
       borderRadius: radius,
       child: Container(
-        width: isHome ? 68 : 48,
-        height: 34,
+        width: isHome ? 64 : 46,
+        height: 32,
         decoration: BoxDecoration(
           color: isHome ? const Color(0xFF262630) : const Color(0xFF1C1C23),
           borderRadius: radius,
           border: Border.all(
             color: isHome
-                ? scheme.primary.withValues(alpha: 0.55)
-                : Colors.white24,
-            width: isHome ? 1.4 : 1.0,
+                ? scheme.primary.withValues(alpha: 0.85)
+                : scheme.primary.withValues(alpha: 0.32),
+            width: isHome ? 1.5 : 1.0,
           ),
         ),
         child: Icon(
