@@ -132,7 +132,19 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
   - Wired to both the `PhoneStage` top bar icon button and the `ToolsTab` stream/screenshot card, with a floating Material 3 `SnackBar` and "Open Folder" Explorer action.
 - **Verified gates:** `flutter analyze` (0 issues), `flutter test` (`25/25` passed), `flutter build windows --debug` (succeeded), live E2E (`LIVE_SWIPE_DIFF=68.80%`, `LIVE_KEY_OK=true latencyMs=2`, valid `240x320` PNG `42,170 bytes`, `ORPHAN_EMU=NONE`).
 
-## 8. Exact Next Atomic Step (M2.3)
+## 8. Completed in M2.2b (High-FPS Headless QEMU1 VNC Transport)
+
+- **Benchmark summary (`emulator-arm.exe` `28.0.25`, `-engine classic`):**
+  - **Option A — Headless QEMU1 VNC (`-no-window -qemu -vnc 127.0.0.1:0`, `-gpu off`) [CHOSEN]:** RFB `003.008`, `SecurityType=None`, native `240x320`, `28.79 fps` full-frame pull (`avg 34.58 ms`), `24.24 fps` incremental drag (`avg 22 KB/update`), `0 bytes/s` idle, zero stray windows (`MAIN_WINDOW_HANDLE=0`).
+  - **Option B — Off-screen Win32 capture [REJECTED]:** `PrintWindow` `60.26 fps` / `BitBlt` `1424 fps`, but spawned 4+ visible windows (`192x256` DPI-scaled emulator, `ToolControlsWindow`, 2 modal Qt popups).
+  - **GPU A/B:** Kept **`-gpu off`** (`swiftshader_indirect` and `host` rendered `0.0%` non-black pixels and timed out on VNC).
+- **Implementation:**
+  - `scripts/launch_emu.ps1` appends `-qemu -vnc 127.0.0.1:<display>` in headless mode (`display = max(0, (Port - 5554) / 2)`; port `5554` -> `127.0.0.1:5900`).
+  - `emulator-ui/lib/services/vnc_screen_stream_client.dart`: pure Dart RFB 3.8 client (`VncScreenStreamClient`, default transport in `EmulatorProcessService`) with `Raw` (`RGBX32` LE + forced alpha `255`, `RGB565` LE, generic fallback), overlap-safe `CopyRect`, `DesktopSize`, pipelined incremental updates, idle FPS decay timer, backoff auto-reconnect, and strict `ui.Image.dispose()` hygiene.
+  - `AdbFramebufferClient` remains in `screen_stream_service.dart` as fallback/diagnostic transport; `ScreenStreamSource.transportLabel` drives status strip (`Live (VNC) • 240×320 • XX.X fps`) and `ToolsTab`.
+- **Verified gates:** `flutter analyze` (0 issues), `flutter test` (`31/31` passed), `flutter build windows --debug` (succeeded), live active-motion E2E (`VNC_FRAME0=240x320 nonBlack=94.4%`, `VNC_IDLE_CHECK=decodedDelta:0`, `VNC_UNLOCK_DIFF=68.37%`, `VNC_ACTIVE_3S=decoded:78 avgFps:25.85 liveFps:28.51 capMs:0.70 decodeMs:0.88`, valid `240x320` PNG `48,439 bytes`, `MAIN_WINDOW_HANDLE=0`, `ORPHAN_EMU=NONE`).
+
+## 9. Exact Next Atomic Step (M2.3)
 
 1. Build a single persistent 1 Hz ADB telemetry pipe feeding live Dashboard gauges/sparklines (CPU `/proc/stat`, RAM `/proc/meminfo` + `dumpsys meminfo` with `70 MB` virtual GPU reserve marker, and storage `df`).
 2. Implement filterable live `adb -s <serial> logcat` streaming in `LogcatTab` (level chips, search, tag filter, clear/export).

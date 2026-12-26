@@ -1302,7 +1302,8 @@ class _ToolsTabState extends State<ToolsTab> {
                           ),
                           const SizedBox(height: 10),
                           Text(
-                            'Stream: $formatInfo • $perfInfo\n'
+                            'Stream (${stream.transportLabel} 127.0.0.1:${service.vncPort}): '
+                            '$formatInfo • $perfInfo\n'
                             'Output: ${service.paths.screenshotsDir}',
                             style: theme.textTheme.bodySmall?.copyWith(
                               fontFamily: 'Consolas',

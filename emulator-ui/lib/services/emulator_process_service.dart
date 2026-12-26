@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
 import 'qemu_console_client.dart';
 import 'screen_stream_service.dart';
 import 'screenshot_service.dart';
+import 'vnc_screen_stream_client.dart';
 import 'workspace_path_resolver.dart';
 
 /// Lifecycle states exposed to the workbench UI.
@@ -50,7 +52,10 @@ class EmulatorProcessService extends ChangeNotifier {
     ScreenStreamSource? screenStream,
   })  : _activeSerial = '127.0.0.1:${consolePort + 1}',
         consoleClient = consoleClient ?? QemuConsoleClient(port: consolePort),
-        screenStream = screenStream ?? AdbFramebufferClient();
+        screenStream = screenStream ??
+            VncScreenStreamClient(
+              port: 5900 + math.max(0, (consolePort - 5554) ~/ 2),
+            );
 
   final WorkspacePaths paths;
   final int consolePort;
@@ -74,6 +79,7 @@ class EmulatorProcessService extends ChangeNotifier {
   EmulatorState get state => _state;
   String get activeSerial => _activeSerial;
   int get adbPort => consolePort + 1;
+  int get vncPort => 5900 + math.max(0, (consolePort - 5554) ~/ 2);
   String get statusDetail => _statusDetail;
   String? get lastError => _lastError;
   Duration? get lastBootDuration => _lastBootDuration;

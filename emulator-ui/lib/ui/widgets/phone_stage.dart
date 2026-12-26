@@ -497,9 +497,12 @@ class _ConsoleStatusStrip extends StatelessWidget {
         final isEvent = !hasError && service.lastKeyEventSummary != null;
 
         final streamLabel = isStreaming
-            ? 'Live • ${metrics.width}×${metrics.height} • '
+            ? 'Live (${stream.transportLabel}) • '
+                '${metrics.width}×${metrics.height} • '
                 '${metrics.fps.toStringAsFixed(1)} fps'
-            : (isConnecting ? '${streamStatus.label}…' : null);
+            : (isConnecting
+                ? '${streamStatus.label} (${stream.transportLabel})…'
+                : null);
         final streamColor = isStreaming
             ? const Color(0xFF10B981)
             : const Color(0xFFF59E0B);
@@ -959,7 +962,7 @@ class _ViewportPlaceholder extends StatelessWidget {
     final isConnecting = stream.status == ScreenStreamStatus.connecting ||
         stream.status == ScreenStreamStatus.reconnecting;
     final headline = state == EmulatorState.running && isConnecting
-        ? 'Connecting to live\nADB framebuffer...'
+        ? 'Connecting to live\n${stream.transportLabel} stream...'
         : '240×320 LDPI Display\n(${state.label})';
 
     return Container(
@@ -1038,7 +1041,7 @@ class _ViewportPlaceholder extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'ADB ${service.activeSerial}  •  QEMU :${service.consolePort}',
+                  'VNC :${service.vncPort} • QEMU :${service.consolePort}',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.labelSmall?.copyWith(
                     fontFamily: 'Consolas',

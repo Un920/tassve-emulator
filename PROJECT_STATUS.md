@@ -1,6 +1,6 @@
 # Project Status — TassVE Modern
 
-Last updated: 2026-12-27 (Milestone 2.2 complete — live screen streaming, touch/swipe input & instant PNG screenshots)
+Last updated: 2026-12-27 (Milestone 2.2b complete — headless QEMU1 VNC RFB 3.8 high-FPS screen stream)
 
 ## Target Hardware Specifications
 
@@ -49,7 +49,7 @@ Last updated: 2026-12-27 (Milestone 2.2 complete — live screen streaming, touc
 - [x] **Gate:** Cold boot time (`39.2 s`), RAM (`MemTotal 341,560 kB` / `MemFree 146,240 kB` / `Cached 87,308 kB` / `Total PSS 129,410 kB`), `/system` (`161M/775M`), `/data` (`6M/174M`), `/cache` (`1M/64M`), `/mnt/sdcard` (`24K/509M`), `dalvik.vm.heapsize=64m`, idle CPU (`9%` in `top`), and validated `240x320` PNG screenshot captured from unmodified baseline AVD.
 - [x] **Gate:** Baseline Metrics table below populated, M2 interface spec documented in [docs/baseline_m1.md](docs/baseline_m1.md), and clean disk checkpoint `m1_clean` (`22.28 MB`) saved via `scripts/checkpoint_avd.ps1`.
 
-### M2 — Material 3 Desktop Emulator Workbench (IN PROGRESS — M2.2 COMPLETE)
+### M2 — Material 3 Desktop Emulator Workbench (IN PROGRESS — M2.2b COMPLETE)
 
 - [x] **M2.1 — Workbench Shell, Theme Engine & QEMU Control Plane (COMPLETE):**
   - Windows-only Flutter `3.50.3` Material 3 app (`tassve_workbench`) scaffolded in `emulator-ui/` (default Dark mode, `#8E16DE` purple seed, animated Dark/Light + 6 curated swatches + custom 6-digit hex picker, compact `NavigationRail`, always-pinned GT-S5570I phone stage with `2x`/`3x` clamped `3:4` viewport, 4 workspace tabs with `AnimatedSwitcher`).
@@ -82,6 +82,16 @@ Last updated: 2026-12-27 (Milestone 2.2 complete — live screen streaming, touc
   - **1-click instant PNG screenshots (`ScreenshotService`):**
     - Encodes active `ui.Image` directly via `toByteData(format: ui.ImageByteFormat.png)` to `..\artifacts\screenshots\tassve_YYYYMMDD_HHMMSS.png` (zero guest `/sdcard` roundtrip), with buttons in both `PhoneStage` top bar and `ToolsTab`, plus floating `SnackBar` with "Open Folder" action.
   - **Gates passed:** `flutter analyze` (`No issues found!`), `flutter test` (`25/25` passed), `flutter build windows --debug` (succeeded), live E2E (`LIVE_SWIPE_DIFF=68.80%`, `LIVE_KEY_OK=true latencyMs=2`, valid `240x320` PNG `42,170 bytes`, `ORPHAN_EMU=NONE`).
+- [x] **M2.2b — High-FPS Host-Side Screen Transport (COMPLETE):**
+  - **Step 1 Benchmarks (`emulator-arm.exe` `28.0.25`, `-engine classic`):**
+    - **Option A — Headless QEMU1 VNC (`-no-window -qemu -vnc 127.0.0.1:0`, `-gpu off`) [CHOSEN]:** RFB `003.008` compiled in (`SecurityType=None`), exact native `240x320`, `28.79 fps` full-frame pull (`avg 34.58 ms`), `24.24 fps` incremental drag (`avg 22 KB/update`), `0 bytes/s` idle, zero stray windows (`MainWindowHandle=0`).
+    - **Option B — Off-screen window + Win32 capture (`-no-skin -fixed-scale`, `-gpu off`) [REJECTED]:** Raw `PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT)` `60.26 fps` (`16.59 ms`), `BitBlt` `1424 fps` (`0.70 ms`), but spawns 4+ visible windows (DPI-scaled `192x256` emulator, `ToolControlsWindow`, `"Windows 32-bit Deprecation"` and `"Recommended AVD"` popups) + Qt warning spam.
+    - **GPU A/B:** `-gpu swiftshader_indirect` and `-gpu host` booted (`33.6–33.9 s`) but rendered `0.0%` non-black pixels and timed out on VNC (GL surfaces bypass `goldfish_fb`). Kept **`-gpu off`**.
+  - **Implementation (`emulator-ui/lib/services/vnc_screen_stream_client.dart`, `scripts/launch_emu.ps1`):**
+    - Updated `scripts/launch_emu.ps1` to append `-qemu -vnc 127.0.0.1:<display>` in headless mode (`display = max(0, (Port - 5554) / 2)`, so port `5554` -> `127.0.0.1:5900`).
+    - Pure Dart RFB 3.8 client (`VncScreenStreamClient`) supporting `Raw` (`RGBX32` LE with forced alpha `255`, `RGB565` LE, generic true-color), `CopyRect` (overlap-safe), `DesktopSize`, pipelined incremental requests, idle FPS decay timer, automatic reconnect, and strict `ui.Image.dispose()` hygiene. Kept `AdbFramebufferClient` as fallback/diagnostic transport.
+    - Set `VncScreenStreamClient` as default in `EmulatorProcessService`; status strip now shows `Live (VNC) • 240×320 • XX.X fps`.
+  - **Gates passed:** `flutter analyze` (`No issues found!`), `flutter test` (`31/31` passed), `flutter build windows --debug` (succeeded), live active-motion E2E (`VNC_FRAME0=240x320 nonBlack=94.4%`, `VNC_IDLE_CHECK=decodedDelta:0`, `VNC_UNLOCK_DIFF=68.37%`, `VNC_ACTIVE_3S=decoded:78 avgFps:25.85 liveFps:28.51 capMs:0.70 decodeMs:0.88`, valid `240x320` PNG `48,439 bytes`, `MAIN_WINDOW_HANDLE=0`, `ORPHAN_EMU=NONE`).
 - [ ] **M2.3 — Live Telemetry, Logcat & Checkpoints UI (PENDING):** Live CPU/RAM/storage stats, filtered `logcat` stream, and checkpoint save/restore controls.
 
 ### M3 — Under-the-Hood Optimization (PENDING)
@@ -125,3 +135,4 @@ Last updated: 2026-12-27 (Milestone 2.2 complete — live screen streaming, touc
 | 2026-12-27 | **Disk checkpoints over QEMU1 live snapshots + `fb0` RGB565 spec** | Console `avd snapshot list` returned `KO: No available block device supports snapshots` on QEMU1. Adopted offline SHA256-verified checkpoints (`scripts/checkpoint_avd.ps1`, baseline `m1_clean` `22.28 MB`). Confirmed `/dev/graphics/fb0` is RGB565 `16 bpp`, `stride=480`, `virtual_size=240,640`, `pan=0,320`, `153,600 bytes/frame` (~`105 ms` via `dd`). |
 | 2026-12-27 | **M2.1 Flutter `material_ui` & QEMU1 `EV_SYN:0:0` key events** | Flutter `3.50.3` scaffolds Material 3 via `package:material_ui/material_ui.dart`; kept zero extra runtime packages. Live QEMU1 `event codes EV_SYN` defines no string aliases (`EV_SYN:SYN_REPORT:0` fails with `KO:`), so `QemuConsoleClient` sends `EV_KEY:<name>:<0|1> EV_SYN:0:0` for all 6 verified GT-S5570I keys (`0–1 ms` latency). |
 | 2026-12-27 | **M2.2 ADB native `framebuffer:` + QEMU1 `BTN_TOUCH` input** | ADB `framebuffer:` returns v1 52-byte RGB565 `240x320` frames at `6.14 fps` (probe) / `4.82–5.49 fps` (Dart client) with no ack byte and no double-buffer tearing, beating `dd` polling cleanly. QEMU1 touch uses `EV_ABS:ABS_X/Y` + `EV_KEY:BTN_TOUCH:1/0` + `EV_SYN:0:0` over serialized TCP `:5554` (`tcpNoDelay`). Screenshots encode directly from live `ui.Image` to PNG in `..\artifacts\screenshots\`. |
+| 2026-12-27 | **M2.2b Headless QEMU1 VNC RFB 3.8 + `-gpu off`** | ADB `framebuffer:` topped out at ~5 FPS (`163 ms` guest transport). Benchmarked headless QEMU1 `-qemu -vnc 127.0.0.1:0` (RFB 3.8, `25.85–28.51 fps` active, `0.70 ms` capture + `0.88 ms` decode, zero stray windows) vs off-screen Win32 capture (4+ stray windows/popups, DPI-scaled `192x256`). Kept `-gpu off` because `swiftshader_indirect` and `host` bypassed `goldfish_fb` (`0.0%` non-black on VNC). |

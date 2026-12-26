@@ -79,6 +79,10 @@ if (-not $Gui) {
 if ($WipeData) {
     $emuArgs += '-wipe-data'
 }
+if (-not $Gui) {
+    $vncDisplay = [math]::Max(0, [int][math]::Floor(($Port - 5554) / 2))
+    $emuArgs += @('-qemu', '-vnc', "127.0.0.1:$vncDisplay")
+}
 
 $quotedArgs = ($emuArgs | ForEach-Object {
     $s = [string]$_

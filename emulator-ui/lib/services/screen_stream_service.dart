@@ -421,6 +421,7 @@ typedef FramePixelDecoder = Future<ui.Image> Function(
 
 /// Abstract live video source for the phone viewport.
 abstract class ScreenStreamSource extends ChangeNotifier {
+  String get transportLabel;
   ScreenStreamStatus get status;
   ui.Image? get currentFrame;
   ScreenStreamMetrics get metrics;
@@ -429,6 +430,23 @@ abstract class ScreenStreamSource extends ChangeNotifier {
 
   Future<void> start(String serial);
   Future<void> stop();
+}
+
+/// Default Flutter pixel decoder wrapping [ui.decodeImageFromPixels].
+Future<ui.Image> defaultFramePixelDecoder(
+  Uint8List rgbaBytes,
+  int width,
+  int height,
+) {
+  final completer = Completer<ui.Image>();
+  ui.decodeImageFromPixels(
+    rgbaBytes,
+    width,
+    height,
+    ui.PixelFormat.rgba8888,
+    completer.complete,
+  );
+  return completer.future;
 }
 
 /// Pure Dart async TCP client for ADB's native `framebuffer:` service
@@ -440,7 +458,7 @@ class AdbFramebufferClient extends ScreenStreamSource {
     this.connectTimeout = const Duration(seconds: 3),
     this.readTimeout = const Duration(seconds: 4),
     FramePixelDecoder? pixelDecoder,
-  }) : _pixelDecoder = pixelDecoder ?? _defaultPixelDecoder;
+  }) : _pixelDecoder = pixelDecoder ?? defaultFramePixelDecoder;
 
   final String host;
   final int port;
@@ -474,6 +492,9 @@ class AdbFramebufferClient extends ScreenStreamSource {
   int _consecutiveFailures = 0;
 
   @override
+  String get transportLabel => 'ADB';
+
+  @override
   ScreenStreamStatus get status => _status;
 
   @override
@@ -487,22 +508,6 @@ class AdbFramebufferClient extends ScreenStreamSource {
 
   @override
   AdbFramebufferHeader? get lastHeader => _lastHeader;
-
-  static Future<ui.Image> _defaultPixelDecoder(
-    Uint8List rgbaBytes,
-    int width,
-    int height,
-  ) {
-    final completer = Completer<ui.Image>();
-    ui.decodeImageFromPixels(
-      rgbaBytes,
-      width,
-      height,
-      ui.PixelFormat.rgba8888,
-      completer.complete,
-    );
-    return completer.future;
-  }
 
   void _notify() {
     if (!_disposed) {
@@ -588,7 +593,7 @@ class AdbFramebufferClient extends ScreenStreamSource {
 
     while (_running && !_disposed && gen == _generation) {
       Socket? socket;
-      _SocketByteReader? reader;
+      SocketByteReader? reader;
       final frameStopwatch = Stopwatch()..start();
       try {
         socket = await Socket.connect(host, port, timeout: connectTimeout);
@@ -598,7 +603,7 @@ class AdbFramebufferClient extends ScreenStreamSource {
         }
         socket.setOption(SocketOption.tcpNoDelay, true);
         _activeSocket = socket;
-        reader = _SocketByteReader(socket);
+        reader = SocketByteReader(socket);
 
         await _sendAndExpectOkay(socket, reader, 'host:transport:$serial');
         await _sendAndExpectOkay(socket, reader, 'framebuffer:');
@@ -729,7 +734,7 @@ class AdbFramebufferClient extends ScreenStreamSource {
 
   Future<void> _sendAndExpectOkay(
     Socket socket,
-    _SocketByteReader reader,
+    SocketByteReader reader,
     String request,
   ) async {
     socket.add(AdbFramebufferProtocol.formatRequest(request));
@@ -764,8 +769,8 @@ class AdbFramebufferClient extends ScreenStreamSource {
 }
 
 /// Exact-length async byte reader over a single [Socket] subscription.
-class _SocketByteReader {
-  _SocketByteReader(Socket socket) {
+class SocketByteReader {
+  SocketByteReader(Socket socket) {
     _subscription = socket.listen(
       (chunk) {
         if (chunk.isEmpty) return;
@@ -794,7 +799,7 @@ class _SocketByteReader {
   Object? _error;
   Completer<void>? _waiter;
 
-  Future<Uint8List> readExact(int count, Duration timeout) async {
+  Future<Uint8List> readExact(int count, [Duration? timeout]) async {
     final out = Uint8List(count);
     await readExactInto(out, count, timeout);
     return out;
@@ -802,11 +807,11 @@ class _SocketByteReader {
 
   Future<void> readExactInto(
     Uint8List target,
-    int count,
-    Duration timeout,
-  ) async {
+    int count, [
+    Duration? timeout,
+  ]) async {
     if (count == 0) return;
-    final deadline = DateTime.now().add(timeout);
+    final deadline = timeout != null ? DateTime.now().add(timeout) : null;
     var written = 0;
 
     while (written < count) {
@@ -832,14 +837,19 @@ class _SocketByteReader {
         throw StateError('Socket closed after reading $written/$count bytes');
       }
 
-      final remaining = deadline.difference(DateTime.now());
-      if (remaining.isNegative || remaining == Duration.zero) {
-        throw TimeoutException(
-          'Timed out waiting for $count bytes (received $written)',
-        );
-      }
       final waiter = _waiter = Completer<void>();
-      await waiter.future.timeout(remaining);
+      if (deadline != null) {
+        final remaining = deadline.difference(DateTime.now());
+        if (remaining.isNegative || remaining == Duration.zero) {
+          _waiter = null;
+          throw TimeoutException(
+            'Timed out waiting for $count bytes (received $written)',
+          );
+        }
+        await waiter.future.timeout(remaining);
+      } else {
+        await waiter.future;
+      }
     }
   }
 
