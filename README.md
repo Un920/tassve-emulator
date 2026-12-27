@@ -6,7 +6,7 @@
   <img alt="Flutter" src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" />
   <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white" />
   <img alt="Target GT-S5570I" src="https://img.shields.io/badge/Target-GT--S5570I-3DDC84?logo=android&logoColor=white" />
-  <a href="https://github.com/Un920/tassve-emulator/releases/tag/v1.0.0"><img alt="Latest Release v1.0.0" src="https://img.shields.io/badge/Release-v1.0.0-29B6F6" /></a>
+  <a href="https://github.com/Un920/tassve-emulator/releases/tag/v1.1.0"><img alt="Latest Release v1.1.0" src="https://img.shields.io/badge/Release-v1.1.0-29B6F6" /></a>
 </p>
 
 ## What It Is
@@ -35,6 +35,7 @@ TassVE Emulator is a custom Flutter desktop workbench that emulates the hardware
 | M2.3 | 1 Hz telemetry dashboard, filterable Logcat, checkpoints and tools | Complete |
 | M2.4 | Multi-ROM slot system | Complete |
 | Workbench Final Polish / v1.0.0 | Stage and dashboard polish, crisp Fit display, persistent themes, portable release | Complete |
+| Performance Pass / v1.1.0 | Native RGB565 VNC + LUT, scoped `RepaintBoundary` rendering, `AboveNormal` QEMU1 priority | Complete |
 
 ROM Milestones 3 to 5 (optimization, UI/UX overhaul, real hardware) are tracked in [tassve-rom](https://github.com/Un920/tassve-rom).
 
@@ -48,13 +49,13 @@ ROM Milestones 3 to 5 (optimization, UI/UX overhaul, real hardware) are tracked 
 
 ### Installation
 
-1. Download `tassve-emulator-v1.0.0-win64.zip` from [GitHub Releases](https://github.com/Un920/tassve-emulator/releases).
+1. Download `tassve-emulator-v1.1.0-win64.zip` from [GitHub Releases](https://github.com/Un920/tassve-emulator/releases).
 2. Extract it anywhere that has an `artifacts\` folder in the same folder or in any parent folder:
 
    ```
    GT-S5570I\
      artifacts\                          legacy-sdk\, avd\, checkpoints\ ...
-     tassve-emulator-v1.0.0-win64\
+     tassve-emulator-v1.1.0-win64\
        tassve_workbench.exe
        scripts\                          launch_emu.ps1, stop_emu.ps1, checkpoint_avd.ps1
        data\, *.dll
@@ -91,6 +92,13 @@ The built app is in `emulator-ui\build\windows\x64\runner\Release\`. From a repo
 <sub>TassVE Emulator is an independent project built with Flutter. It is not affiliated with or endorsed by Google LLC. Flutter and the Flutter logo are trademarks of Google LLC.</sub>
 
 ## Changelog
+
+### v1.1.0 - Frame Pipeline & Launch Tuning
+- Negotiate native 16-bit RGB565 over VNC (`-55%` TCP bytes/frame vs RGBX32) and unpack with a shared 65,536-entry `Uint32List` LUT (`3.0x` faster AOT, `3.6x` faster JIT)
+- Upgrade `RGBX32` and `CopyRect` blitters to `Uint32List` word operations and add an explicit in-flight `FramebufferUpdateRequest` guard
+- Isolate the live `CustomPaint` and blurred backlight glow into separate `RepaintBoundary` layers driven by scoped `ValueListenable`s (zero rebuilds of `PhoneStage`, toolbar, `DashboardTab`, or `Active Session` card per frame)
+- Raise `emulator-arm.exe` priority to `AboveNormal` in `scripts/launch_emu.ps1` (keeping `-gpu off`, `-no-audio`, `-no-boot-anim`)
+- Measured live `tassve_kk_mod` ceiling: peak continuous-drag `28.44` VNC fps / `27.94` SurfaceFlinger fps (`p50 = 33.9 ms`, `p95 = 66.9 ms`, `100%` ARM TCG core). `-gpu host` / `swiftshader_indirect` leave VNC 100% black (`0/153600` bytes); `-gpu angle_indirect` fails GLES init; `-tb-size 64` reduces FPS; direct `/dev/graphics/fb0` over `adb shell` caps at `5.3` fps.
 
 ### v1.0.0 - Workbench Final Polish
 - Polished phone stage, dashboard cards, crisp Fit display, and persistent themes

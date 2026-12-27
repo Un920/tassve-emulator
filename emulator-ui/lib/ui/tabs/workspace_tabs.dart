@@ -991,7 +991,6 @@ class _ActiveSessionCardState extends State<_ActiveSessionCard> {
     final svc = widget.emulatorService;
     final merged = Listenable.merge(<Listenable>[
       svc,
-      svc.screenStream,
       svc.slotService,
     ]);
 
@@ -1006,9 +1005,6 @@ class _ActiveSessionCardState extends State<_ActiveSessionCard> {
             ? '—'
             : '${(bootDuration.inMilliseconds / 1000).toStringAsFixed(1)} s';
         final stream = svc.screenStream;
-        final fpsText = stream.status == ScreenStreamStatus.streaming
-            ? '${stream.transportLabel} • ${stream.metrics.fps.toStringAsFixed(1)} fps'
-            : stream.status.label;
 
         return Card(
           child: Padding(
@@ -1112,9 +1108,12 @@ class _ActiveSessionCardState extends State<_ActiveSessionCard> {
                         height: 1,
                         color: scheme.outlineVariant.withValues(alpha: 0.35),
                       ),
-                      _KeyValueLine(
-                        label: 'Display Stream',
-                        value: fpsText,
+                      ValueListenableBuilder<String>(
+                        valueListenable: stream.statusSummaryListenable,
+                        builder: (context, fpsText, _) => _KeyValueLine(
+                          label: 'Display Stream',
+                          value: fpsText,
+                        ),
                       ),
                       Divider(
                         height: 1,

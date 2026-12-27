@@ -248,7 +248,7 @@ class RfbProtocol {
 
     var changed = false;
 
-    // Fast path 1: 32-bit RGBX little-endian ([R, G, B, X]).
+    // Fast path 1: 32-bit RGBX little-endian ([R, G, B, X]) via Uint32List.
     if (format.bitsPerPixel == 32 &&
         !format.bigEndian &&
         format.trueColor &&
@@ -258,6 +258,33 @@ class RfbProtocol {
         format.redShift == 0 &&
         format.greenShift == 8 &&
         format.blueShift == 16) {
+      if ((rgbaBuffer.offsetInBytes & 3) == 0 &&
+          (rawPixels.offsetInBytes & 3) == 0) {
+        final dst32 = Uint32List.view(
+          rgbaBuffer.buffer,
+          rgbaBuffer.offsetInBytes,
+          fbWidth * fbHeight,
+        );
+        final src32 = Uint32List.view(
+          rawPixels.buffer,
+          rawPixels.offsetInBytes,
+          rw * rh,
+        );
+        for (var row = startRow; row < maxRows; row++) {
+          var srcIdx = row * rw + startCol;
+          var dstIdx = (ry + row) * fbWidth + (rx + startCol);
+          for (var col = startCol; col < maxCols; col++) {
+            final px = src32[srcIdx] | 0xFF000000;
+            if (dst32[dstIdx] != px) {
+              dst32[dstIdx] = px;
+              changed = true;
+            }
+            srcIdx++;
+            dstIdx++;
+          }
+        }
+        return changed;
+      }
       for (var row = startRow; row < maxRows; row++) {
         var srcIdx = (row * rw + startCol) * 4;
         var dstIdx = ((ry + row) * fbWidth + (rx + startCol)) * 4;
@@ -282,7 +309,7 @@ class RfbProtocol {
       return changed;
     }
 
-    // Fast path 2: 16-bit RGB565 little-endian.
+    // Fast path 2: 16-bit RGB565 little-endian via 65,536-entry Uint32List LUT.
     if (format.bitsPerPixel == 16 &&
         !format.bigEndian &&
         format.trueColor &&
@@ -292,17 +319,57 @@ class RfbProtocol {
         format.redShift == 11 &&
         format.greenShift == 5 &&
         format.blueShift == 0) {
+      final lut = AdbFramebufferProtocol.rgb565ToRgbaLut;
+      if ((rgbaBuffer.offsetInBytes & 3) == 0) {
+        final dst32 = Uint32List.view(
+          rgbaBuffer.buffer,
+          rgbaBuffer.offsetInBytes,
+          fbWidth * fbHeight,
+        );
+        if ((rawPixels.offsetInBytes & 1) == 0) {
+          final src16 = Uint16List.view(
+            rawPixels.buffer,
+            rawPixels.offsetInBytes,
+            rw * rh,
+          );
+          for (var row = startRow; row < maxRows; row++) {
+            var srcIdx = row * rw + startCol;
+            var dstIdx = (ry + row) * fbWidth + (rx + startCol);
+            for (var col = startCol; col < maxCols; col++) {
+              final rgba = lut[src16[srcIdx]];
+              if (dst32[dstIdx] != rgba) {
+                dst32[dstIdx] = rgba;
+                changed = true;
+              }
+              srcIdx++;
+              dstIdx++;
+            }
+          }
+        } else {
+          for (var row = startRow; row < maxRows; row++) {
+            var srcIdx = (row * rw + startCol) * 2;
+            var dstIdx = (ry + row) * fbWidth + (rx + startCol);
+            for (var col = startCol; col < maxCols; col++) {
+              final rgba = lut[rawPixels[srcIdx] | (rawPixels[srcIdx + 1] << 8)];
+              if (dst32[dstIdx] != rgba) {
+                dst32[dstIdx] = rgba;
+                changed = true;
+              }
+              srcIdx += 2;
+              dstIdx++;
+            }
+          }
+        }
+        return changed;
+      }
       for (var row = startRow; row < maxRows; row++) {
         var srcIdx = (row * rw + startCol) * 2;
         var dstIdx = ((ry + row) * fbWidth + (rx + startCol)) * 4;
         for (var col = startCol; col < maxCols; col++) {
-          final px = rawPixels[srcIdx] | (rawPixels[srcIdx + 1] << 8);
-          final r5 = (px >> 11) & 0x1F;
-          final g6 = (px >> 5) & 0x3F;
-          final b5 = px & 0x1F;
-          final r = (r5 << 3) | (r5 >> 2);
-          final g = (g6 << 2) | (g6 >> 4);
-          final b = (b5 << 3) | (b5 >> 2);
+          final rgba = lut[rawPixels[srcIdx] | (rawPixels[srcIdx + 1] << 8)];
+          final r = rgba & 0xFF;
+          final g = (rgba >> 8) & 0xFF;
+          final b = (rgba >> 16) & 0xFF;
           if (rgbaBuffer[dstIdx] != r ||
               rgbaBuffer[dstIdx + 1] != g ||
               rgbaBuffer[dstIdx + 2] != b ||
@@ -377,6 +444,30 @@ class RfbProtocol {
     final reverseRows = dstY > srcY;
     final reverseCols = dstY == srcY && dstX > srcX;
     var changed = false;
+
+    if ((rgbaBuffer.offsetInBytes & 3) == 0) {
+      final buf32 = Uint32List.view(
+        rgbaBuffer.buffer,
+        rgbaBuffer.offsetInBytes,
+        fbWidth * fbHeight,
+      );
+      for (var rStep = 0; rStep < maxH; rStep++) {
+        final row = reverseRows ? (maxH - 1 - rStep) : rStep;
+        final sy = srcY + row;
+        final dy = dstY + row;
+        for (var cStep = 0; cStep < maxW; cStep++) {
+          final col = reverseCols ? (maxW - 1 - cStep) : cStep;
+          final srcIdx = sy * fbWidth + (srcX + col);
+          final dstIdx = dy * fbWidth + (dstX + col);
+          final px = buf32[srcIdx];
+          if (buf32[dstIdx] != px) {
+            buf32[dstIdx] = px;
+            changed = true;
+          }
+        }
+      }
+      return changed;
+    }
 
     for (var rStep = 0; rStep < maxH; rStep++) {
       final row = reverseRows ? (maxH - 1 - rStep) : rStep;
@@ -454,6 +545,7 @@ class VncScreenStreamClient extends ScreenStreamSource {
   Socket? _activeSocket;
   bool _running = false;
   bool _disposed = false;
+  bool _updateRequestInFlight = false;
   int _generation = 0;
   int _consecutiveFailures = 0;
 
@@ -477,6 +569,7 @@ class VncScreenStreamClient extends ScreenStreamSource {
 
   void _notify() {
     if (!_disposed) {
+      publishStatusSummary(formatStatusSummary());
       notifyListeners();
     }
   }
@@ -593,6 +686,7 @@ class VncScreenStreamClient extends ScreenStreamSource {
   void _disposeCurrentFrame() {
     final old = _currentFrame;
     _currentFrame = null;
+    publishFrame(null);
     old?.dispose();
   }
 
@@ -681,8 +775,12 @@ class VncScreenStreamClient extends ScreenStreamSource {
           await reader.readExact(serverInit.nameLength, readTimeout);
         }
 
+        // Negotiate native 16-bit RGB565 (cuts QEMU1 software conversion + TCP
+        // bytes by >50% vs RGBX32; unpacked host-side via 65,536-entry LUT).
+        const wireFormat = RfbPixelFormat.rgb565Le;
+        final wireBpp = wireFormat.bitsPerPixel ~/ 8;
         _allocateFramebuffer(serverInit.width, serverInit.height);
-        socket.add(RfbProtocol.buildSetPixelFormat(RfbPixelFormat.rgbx32Le));
+        socket.add(RfbProtocol.buildSetPixelFormat(wireFormat));
         socket.add(
           RfbProtocol.buildSetEncodings(const <int>[
             RfbProtocol.encodingCopyRect,
@@ -690,15 +788,8 @@ class VncScreenStreamClient extends ScreenStreamSource {
             RfbProtocol.encodingDesktopSize,
           ]),
         );
-        socket.add(
-          RfbProtocol.buildFramebufferUpdateRequest(
-            incremental: false,
-            x: 0,
-            y: 0,
-            width: _fbWidth,
-            height: _fbHeight,
-          ),
-        );
+        _updateRequestInFlight = false;
+        _sendUpdateRequest(socket, incremental: false);
         await socket.flush();
 
         _consecutiveFailures = 0;
@@ -710,6 +801,7 @@ class VncScreenStreamClient extends ScreenStreamSource {
           final msgType = msgTypeBytes[0];
 
           if (msgType == RfbProtocol.serverMsgFramebufferUpdate) {
+            _updateRequestInFlight = false;
             final captureStopwatch = Stopwatch()..start();
             final fbuHeader = await reader.readExact(3, readTimeout);
             final numRects = ByteData.sublistView(fbuHeader).getUint16(1, Endian.big);
@@ -730,7 +822,7 @@ class VncScreenStreamClient extends ScreenStreamSource {
               }
 
               if (rect.encoding == RfbProtocol.encodingRaw) {
-                final byteCount = rect.width * rect.height * 4;
+                final byteCount = rect.width * rect.height * wireBpp;
                 if (_rectScratchBuffer.length < byteCount) {
                   _rectScratchBuffer = Uint8List(byteCount);
                 }
@@ -748,7 +840,7 @@ class VncScreenStreamClient extends ScreenStreamSource {
                   rw: rect.width,
                   rh: rect.height,
                   rawPixels: _rectScratchBuffer,
-                  format: RfbPixelFormat.rgbx32Le,
+                  format: wireFormat,
                 )) {
                   anyChanged = true;
                 }
@@ -784,15 +876,7 @@ class VncScreenStreamClient extends ScreenStreamSource {
             if (!_running || _disposed || gen != _generation) {
               break;
             }
-            socket.add(
-              RfbProtocol.buildFramebufferUpdateRequest(
-                incremental: !needFullRefresh,
-                x: 0,
-                y: 0,
-                width: _fbWidth,
-                height: _fbHeight,
-              ),
-            );
+            _sendUpdateRequest(socket, incremental: !needFullRefresh);
             await socket.flush();
 
             _framesCaptured++;
@@ -816,6 +900,7 @@ class VncScreenStreamClient extends ScreenStreamSource {
 
             final oldImage = _currentFrame;
             _currentFrame = newImage;
+            publishFrame(newImage);
             oldImage?.dispose();
 
             _lastDecodeMs = decodeStopwatch.elapsedMicroseconds / 1000.0;
@@ -855,6 +940,7 @@ class VncScreenStreamClient extends ScreenStreamSource {
           return;
         }
         _consecutiveFailures++;
+        _updateRequestInFlight = false;
         _lastError = error.toString();
         _status = _consecutiveFailures >= 5
             ? ScreenStreamStatus.error
@@ -874,6 +960,20 @@ class VncScreenStreamClient extends ScreenStreamSource {
         }
       }
     }
+  }
+
+  void _sendUpdateRequest(Socket socket, {required bool incremental}) {
+    if (_updateRequestInFlight) return;
+    _updateRequestInFlight = true;
+    socket.add(
+      RfbProtocol.buildFramebufferUpdateRequest(
+        incremental: incremental,
+        x: 0,
+        y: 0,
+        width: _fbWidth,
+        height: _fbHeight,
+      ),
+    );
   }
 
   @override

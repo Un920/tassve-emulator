@@ -195,6 +195,12 @@ if (-not $alive) {
     throw "Emulator failed to stay alive within 3s after launch ($launchMode). Log:`n$logPreview"
 }
 
+# Raise QEMU1 ARM TCG process priority slightly so Windows background tasks
+# do not starve guest frame pacing or VNC timer callbacks.
+Get-Process -Name 'emulator-arm' -ErrorAction SilentlyContinue | ForEach-Object {
+    try { $_.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal } catch {}
+}
+
 Write-Output "Launched $AvdName on $Serial (launcher PID: $launcherPid, mode: $launchMode)"
 if ($hasWritableSystem) {
     Write-Output "Writable system image enabled: $WritableSystemImg"

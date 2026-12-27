@@ -142,7 +142,17 @@ void main() {
       expect(changed2, isFalse);
     });
 
-    test('applyRawRect unpacks 16-bit RGB565 LE accurately', () {
+    test('rgb565ToRgbaLut maps primary colors and opaque alpha accurately', () {
+      final lut = AdbFramebufferProtocol.rgb565ToRgbaLut;
+      expect(lut.length, 65536);
+      expect(lut[0x0000], 0xFF000000); // black, alpha 255
+      expect(lut[0xF800], 0xFF0000FF); // red in LE RGBA u32
+      expect(lut[0x07E0], 0xFF00FF00); // green
+      expect(lut[0x001F], 0xFFFF0000); // blue
+      expect(lut[0xFFFF], 0xFFFFFFFF); // white
+    });
+
+    test('applyRawRect unpacks 16-bit RGB565 LE accurately (aligned + dedup + unaligned)', () {
       final fb = Uint8List(2 * 2 * 4);
       final bd = ByteData(8)
         ..setUint16(0, 0xF800, Endian.little)
@@ -165,6 +175,41 @@ void main() {
       expect(fb.sublist(4, 8), <int>[0, 255, 0, 255]);
       expect(fb.sublist(8, 12), <int>[0, 0, 255, 255]);
       expect(fb.sublist(12, 16), <int>[255, 255, 255, 255]);
+
+      // Dedup returns false when identical RGB565 rect arrives.
+      final changedAgain = RfbProtocol.applyRawRect(
+        rgbaBuffer: fb,
+        fbWidth: 2,
+        fbHeight: 2,
+        rx: 0,
+        ry: 0,
+        rw: 2,
+        rh: 2,
+        rawPixels: bd.buffer.asUint8List(),
+        format: RfbPixelFormat.rgb565Le,
+      );
+      expect(changedAgain, isFalse);
+
+      // Unaligned source view (offset 1) still decodes identically.
+      final padded = Uint8List(9);
+      padded.setRange(1, 9, bd.buffer.asUint8List());
+      final unalignedSrc = Uint8List.sublistView(padded, 1, 9);
+      final fb2 = Uint8List(2 * 2 * 4);
+      expect(
+        RfbProtocol.applyRawRect(
+          rgbaBuffer: fb2,
+          fbWidth: 2,
+          fbHeight: 2,
+          rx: 0,
+          ry: 0,
+          rw: 2,
+          rh: 2,
+          rawPixels: unalignedSrc,
+          format: RfbPixelFormat.rgb565Le,
+        ),
+        isTrue,
+      );
+      expect(fb2, equals(fb));
     });
 
     test('applyCopyRect handles overlapping vertical and horizontal shifts', () {
@@ -219,6 +264,7 @@ void main() {
       addTearDown(server.close);
 
       var connCount = 0;
+      var clientBpp = 0;
       final serverSub = server.listen((socket) {
         connCount++;
         final connId = connCount;
@@ -248,16 +294,16 @@ void main() {
               final si = ByteData(24)
                 ..setUint16(0, 2, Endian.big)
                 ..setUint16(2, 2, Endian.big)
-                ..setUint8(4, 32)
-                ..setUint8(5, 24)
+                ..setUint8(4, 16)
+                ..setUint8(5, 16)
                 ..setUint8(6, 0)
                 ..setUint8(7, 1)
-                ..setUint16(8, 255, Endian.big)
-                ..setUint16(10, 255, Endian.big)
-                ..setUint16(12, 255, Endian.big)
-                ..setUint8(14, 0)
-                ..setUint8(15, 8)
-                ..setUint8(16, 16)
+                ..setUint16(8, 31, Endian.big)
+                ..setUint16(10, 63, Endian.big)
+                ..setUint16(12, 31, Endian.big)
+                ..setUint8(14, 11)
+                ..setUint8(15, 5)
+                ..setUint8(16, 0)
                 ..setUint32(20, 4, Endian.big);
               socket.add(si.buffer.asUint8List());
               socket.add(ascii.encode('QEMU'));
@@ -266,6 +312,7 @@ void main() {
               final msgType = buf[0];
               if (msgType == 0) {
                 if (buf.length < 20) break;
+                clientBpp = buf[4];
                 buf.removeRange(0, 20);
               } else if (msgType == 2) {
                 if (buf.length < 4) break;
@@ -280,18 +327,18 @@ void main() {
 
                 if (connId == 1) {
                   if (fbuCount == 1) {
-                    // Initial full 2x2 red frame
+                    // Initial full 2x2 red frame in RGB565 LE (0xF800)
                     socket.add(_fbuHeader(1));
                     socket.add(_rectHeader(0, 0, 2, 2, 0));
                     socket.add(Uint8List.fromList(<int>[
-                      255, 0, 0, 0, 255, 0, 0, 0,
-                      255, 0, 0, 0, 255, 0, 0, 0,
+                      0x00, 0xF8, 0x00, 0xF8,
+                      0x00, 0xF8, 0x00, 0xF8,
                     ]));
                   } else if (fbuCount == 2) {
-                    // Identical 1x1 rect -> must be skipped
+                    // Identical 1x1 red rect -> must be skipped
                     socket.add(_fbuHeader(1));
                     socket.add(_rectHeader(0, 0, 1, 1, 0));
-                    socket.add(Uint8List.fromList(<int>[255, 0, 0, 0]));
+                    socket.add(Uint8List.fromList(<int>[0x00, 0xF8]));
                   } else if (fbuCount == 3) {
                     // Drop socket to verify auto-reconnect
                     socket.destroy();
@@ -299,10 +346,10 @@ void main() {
                   }
                 } else {
                   if (fbuCount == 1) {
-                    // Changed frame: Raw 1x1 green at (0,0) + CopyRect (0,0)->(1,1)
+                    // Changed frame: Raw 1x1 green (0x07E0) at (0,0) + CopyRect (0,0)->(1,1)
                     socket.add(_fbuHeader(2));
                     socket.add(_rectHeader(0, 0, 1, 1, 0));
-                    socket.add(Uint8List.fromList(<int>[0, 255, 0, 0]));
+                    socket.add(Uint8List.fromList(<int>[0xE0, 0x07]));
                     socket.add(_rectHeader(1, 1, 1, 1, 1));
                     socket.add(Uint8List.fromList(<int>[0, 0, 0, 0]));
                   }
@@ -338,6 +385,10 @@ void main() {
       addTearDown(client.dispose);
 
       var sawReconnecting = false;
+      var hasFrameTransitions = 0;
+      var frameNotifierUpdates = 0;
+      client.hasFrameListenable.addListener(() => hasFrameTransitions++);
+      client.frameListenable.addListener(() => frameNotifierUpdates++);
       final sawSecond = Completer<void>();
       client.addListener(() {
         if (client.status == ScreenStreamStatus.reconnecting) {
@@ -353,15 +404,21 @@ void main() {
 
       expect(client.transportLabel, 'VNC');
       expect(client.status, ScreenStreamStatus.streaming);
+      expect(clientBpp, 16);
       expect(sawReconnecting, isTrue);
       expect(client.metrics.framesSkipped, greaterThanOrEqualTo(1));
       expect(decoded.length, 2);
+      expect(frameNotifierUpdates, greaterThanOrEqualTo(2));
+      expect(hasFrameTransitions, 1);
+      expect(client.hasFrameListenable.value, isTrue);
+      expect(client.statusSummaryListenable.value, startsWith('VNC • '));
       expect(decoded[0].debugDisposed, isTrue);
       expect(decoded[1].debugDisposed, isFalse);
 
       await client.stop();
       expect(client.status, ScreenStreamStatus.idle);
       expect(client.currentFrame, isNull);
+      expect(client.hasFrameListenable.value, isFalse);
       expect(decoded[1].debugDisposed, isTrue);
     });
   });

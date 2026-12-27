@@ -249,6 +249,23 @@ class AdbFramebufferProtocol {
     return header;
   }
 
+  /// Precomputed 65,536-entry RGB565 (LE u16) -> RGBA8888 (LE u32, alpha=255) LUT.
+  static final Uint32List rgb565ToRgbaLut = _buildRgb565ToRgbaLut();
+
+  static Uint32List _buildRgb565ToRgbaLut() {
+    final lut = Uint32List(65536);
+    for (var px = 0; px < 65536; px++) {
+      final r5 = (px >> 11) & 0x1F;
+      final g6 = (px >> 5) & 0x3F;
+      final b5 = px & 0x1F;
+      final r = (r5 << 3) | (r5 >> 2);
+      final g = (g6 << 2) | (g6 >> 4);
+      final b = (b5 << 3) | (b5 >> 2);
+      lut[px] = 0xFF000000 | (b << 16) | (g << 8) | r;
+    }
+    return lut;
+  }
+
   /// Unpacks RGB565 or 32-bit RGBA/BGRA pixels into a reusable RGBA8888 buffer.
   static void unpackToRgba8888({
     required AdbFramebufferHeader header,
@@ -277,7 +294,7 @@ class AdbFramebufferProtocol {
       );
     }
 
-    // Fast path 1: RGB565 little-endian (ICS goldfish standard).
+    // Fast path 1: RGB565 little-endian via 65,536-entry Uint32List LUT.
     if (header.bpp == 16 &&
         header.redOffset == 11 &&
         header.redLength == 5 &&
@@ -285,16 +302,38 @@ class AdbFramebufferProtocol {
         header.greenLength == 6 &&
         header.blueOffset == 0 &&
         header.blueLength == 5) {
+      final lut = rgb565ToRgbaLut;
+      if ((destination.offsetInBytes & 3) == 0) {
+        final dst32 = Uint32List.view(
+          destination.buffer,
+          destination.offsetInBytes,
+          pixelCount,
+        );
+        if ((source.offsetInBytes & 1) == 0) {
+          final src16 = Uint16List.view(
+            source.buffer,
+            source.offsetInBytes,
+            pixelCount,
+          );
+          for (var i = 0; i < pixelCount; i++) {
+            dst32[i] = lut[src16[i]];
+          }
+        } else {
+          var src = 0;
+          for (var i = 0; i < pixelCount; i++) {
+            dst32[i] = lut[source[src] | (source[src + 1] << 8)];
+            src += 2;
+          }
+        }
+        return;
+      }
       var src = 0;
       var dst = 0;
       for (var i = 0; i < pixelCount; i++) {
-        final px = source[src] | (source[src + 1] << 8);
-        final r5 = (px >> 11) & 0x1F;
-        final g6 = (px >> 5) & 0x3F;
-        final b5 = px & 0x1F;
-        destination[dst] = (r5 << 3) | (r5 >> 2);
-        destination[dst + 1] = (g6 << 2) | (g6 >> 4);
-        destination[dst + 2] = (b5 << 3) | (b5 >> 2);
+        final rgba = lut[source[src] | (source[src + 1] << 8)];
+        destination[dst] = rgba & 0xFF;
+        destination[dst + 1] = (rgba >> 8) & 0xFF;
+        destination[dst + 2] = (rgba >> 16) & 0xFF;
         destination[dst + 3] = 255;
         src += 2;
         dst += 4;
@@ -421,6 +460,11 @@ typedef FramePixelDecoder = Future<ui.Image> Function(
 
 /// Abstract live video source for the phone viewport.
 abstract class ScreenStreamSource extends ChangeNotifier {
+  final ValueNotifier<ui.Image?> _frameNotifier = ValueNotifier<ui.Image?>(null);
+  final ValueNotifier<bool> _hasFrameNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<String> _statusSummaryNotifier =
+      ValueNotifier<String>(ScreenStreamStatus.idle.label);
+
   String get transportLabel;
   ScreenStreamStatus get status;
   ui.Image? get currentFrame;
@@ -428,8 +472,48 @@ abstract class ScreenStreamSource extends ChangeNotifier {
   String? get lastError;
   AdbFramebufferHeader? get lastHeader;
 
+  /// Scoped listenable updated only when a new decoded frame arrives or clears.
+  /// Drives `CustomPaint(repaint: ...)` with zero parent widget rebuilds.
+  ValueListenable<ui.Image?> get frameListenable => _frameNotifier;
+
+  /// Scoped listenable flipping only on `null <-> non-null` frame transitions.
+  ValueListenable<bool> get hasFrameListenable => _hasFrameNotifier;
+
+  /// Scoped listenable updated only when status or formatted FPS text changes.
+  ValueListenable<String> get statusSummaryListenable => _statusSummaryNotifier;
+
+  @protected
+  void publishFrame(ui.Image? frame) {
+    final hasFrame = frame != null;
+    if (_hasFrameNotifier.value != hasFrame) {
+      _hasFrameNotifier.value = hasFrame;
+    }
+    _frameNotifier.value = frame;
+  }
+
+  @protected
+  void publishStatusSummary(String summary) {
+    if (_statusSummaryNotifier.value != summary) {
+      _statusSummaryNotifier.value = summary;
+    }
+  }
+
+  String formatStatusSummary() {
+    return status == ScreenStreamStatus.streaming
+        ? '$transportLabel • ${metrics.fps.toStringAsFixed(1)} fps'
+        : status.label;
+  }
+
   Future<void> start(String serial);
   Future<void> stop();
+
+  @override
+  void dispose() {
+    _frameNotifier.dispose();
+    _hasFrameNotifier.dispose();
+    _statusSummaryNotifier.dispose();
+    super.dispose();
+  }
 }
 
 /// Default Flutter pixel decoder wrapping [ui.decodeImageFromPixels].
@@ -511,6 +595,7 @@ class AdbFramebufferClient extends ScreenStreamSource {
 
   void _notify() {
     if (!_disposed) {
+      publishStatusSummary(formatStatusSummary());
       notifyListeners();
     }
   }
@@ -579,6 +664,7 @@ class AdbFramebufferClient extends ScreenStreamSource {
   void _disposeCurrentFrame() {
     final old = _currentFrame;
     _currentFrame = null;
+    publishFrame(null);
     old?.dispose();
   }
 
@@ -681,9 +767,10 @@ class AdbFramebufferClient extends ScreenStreamSource {
           return;
         }
 
-        // Strict texture hygiene: always dispose replaced frame.
+        // Strict texture hygiene: swap notifier first, then dispose replaced frame.
         final oldImage = _currentFrame;
         _currentFrame = newImage;
+        publishFrame(newImage);
         oldImage?.dispose();
 
         _lastDecodeMs = decodeStopwatch.elapsedMicroseconds / 1000.0;

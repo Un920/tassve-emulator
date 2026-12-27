@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -405,40 +406,43 @@ class _PhoneStageState extends State<PhoneStage>
                         child: Stack(
                           clipBehavior: Clip.none,
                           children: [
-                            // Ambient glowing backlight sits BEHIND the image
-                            // surface so it never triggers a saveLayer over the
-                            // crisp pixel canvas.
+                            // Ambient glowing backlight sits on its own
+                            // RepaintBoundary layer behind the display surface
+                            // so blurred BoxShadows are never re-rasterized on
+                            // incoming VNC frames.
                             Positioned.fill(
-                              child: AnimatedContainer(
-                                duration: animDuration,
-                                curve: Curves.easeOutCubic,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(10),
-                                  boxShadow: glowStrength > 0.01
-                                      ? [
-                                          BoxShadow(
-                                            color: scheme.primary.withValues(
-                                              alpha: 0.42 * glowStrength,
+                              child: RepaintBoundary(
+                                child: AnimatedContainer(
+                                  duration: animDuration,
+                                  curve: Curves.easeOutCubic,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(10),
+                                    boxShadow: glowStrength > 0.01
+                                        ? [
+                                            BoxShadow(
+                                              color: scheme.primary.withValues(
+                                                alpha: 0.42 * glowStrength,
+                                              ),
+                                              blurRadius: 28 * glowStrength + 6,
+                                              spreadRadius: 2 * glowStrength,
                                             ),
-                                            blurRadius: 28 * glowStrength + 6,
-                                            spreadRadius: 2 * glowStrength,
-                                          ),
-                                          BoxShadow(
-                                            color: scheme.primary.withValues(
-                                              alpha: 0.20 * glowStrength,
+                                            BoxShadow(
+                                              color: scheme.primary.withValues(
+                                                alpha: 0.20 * glowStrength,
+                                              ),
+                                              blurRadius: 48 * glowStrength + 12,
+                                              spreadRadius: 6 * glowStrength,
                                             ),
-                                            blurRadius: 48 * glowStrength + 12,
-                                            spreadRadius: 6 * glowStrength,
-                                          ),
-                                        ]
-                                      : [
-                                          BoxShadow(
-                                            color: Colors.black
-                                                .withValues(alpha: 0.35),
-                                            blurRadius: 16,
-                                            offset: const Offset(0, 6),
-                                          ),
-                                        ],
+                                          ]
+                                        : [
+                                            BoxShadow(
+                                              color: Colors.black
+                                                  .withValues(alpha: 0.35),
+                                              blurRadius: 16,
+                                              offset: const Offset(0, 6),
+                                            ),
+                                          ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -570,10 +574,9 @@ class _TopControlBar extends StatelessWidget {
             icon: const Icon(Icons.refresh, size: 17),
             visualDensity: VisualDensity.compact,
           ),
-          ListenableBuilder(
-            listenable: screenStream,
-            builder: (context, _) {
-              final hasFrame = screenStream.currentFrame != null;
+          ValueListenableBuilder<bool>(
+            valueListenable: screenStream.hasFrameListenable,
+            builder: (context, hasFrame, _) {
               return IconButton.outlined(
                 tooltip: hasFrame
                     ? 'Capture PNG screenshot'
@@ -663,10 +666,17 @@ class _InteractivePhoneViewportState extends State<_InteractivePhoneViewport> {
   static const int _moveMinDeltaPx = 2;
 
   int? _activePointerId;
-  Offset? _touchIndicatorPos;
+  final ValueNotifier<Offset?> _touchIndicatorNotifier =
+      ValueNotifier<Offset?>(null);
   int _lastSentX = -1;
   int _lastSentY = -1;
   DateTime _lastMoveSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void dispose() {
+    _touchIndicatorNotifier.dispose();
+    super.dispose();
+  }
 
   Offset _clampLocal(Offset pos, Size size) {
     return Offset(
@@ -684,14 +694,14 @@ class _InteractivePhoneViewportState extends State<_InteractivePhoneViewport> {
     _lastSentX = pt.x;
     _lastSentY = pt.y;
     _lastMoveSentAt = DateTime.now();
-    setState(() => _touchIndicatorPos = local);
+    _touchIndicatorNotifier.value = local;
     unawaited(widget.service.sendTouchDown(pt.x, pt.y));
   }
 
   void _onPointerMove(PointerMoveEvent event, Size viewportSize) {
     if (event.pointer != _activePointerId) return;
     final local = _clampLocal(event.localPosition, viewportSize);
-    setState(() => _touchIndicatorPos = local);
+    _touchIndicatorNotifier.value = local;
 
     final pt = ViewportCoordinateMapper.mapLocalToAndroid(local, viewportSize);
     final now = DateTime.now();
@@ -714,7 +724,7 @@ class _InteractivePhoneViewportState extends State<_InteractivePhoneViewport> {
     _activePointerId = null;
     _lastSentX = -1;
     _lastSentY = -1;
-    setState(() => _touchIndicatorPos = null);
+    _touchIndicatorNotifier.value = null;
     unawaited(widget.service.sendTouchUp(pt.x, pt.y));
   }
 
@@ -722,15 +732,13 @@ class _InteractivePhoneViewportState extends State<_InteractivePhoneViewport> {
   Widget build(BuildContext context) {
     final stream = widget.service.screenStream;
 
-    return ListenableBuilder(
-      listenable: stream,
-      builder: (context, _) {
-        final frame = stream.currentFrame;
-
+    return ValueListenableBuilder<bool>(
+      valueListenable: stream.hasFrameListenable,
+      builder: (context, hasFrame, _) {
         // Avoid wrapping the live CustomPaint in ClipRRect or AnimatedSwitcher
         // Opacity saveLayers, which can force an intermediate bilinear pass on
         // desktop GPUs and blur FilterQuality.none LDPI pixels.
-        if (frame != null) {
+        if (hasFrame) {
           return LayoutBuilder(
             builder: (context, constraints) {
               final viewportSize = Size(
@@ -745,15 +753,17 @@ class _InteractivePhoneViewportState extends State<_InteractivePhoneViewport> {
                   onPointerMove: (e) => _onPointerMove(e, viewportSize),
                   onPointerUp: (e) => _onPointerEnd(e, viewportSize),
                   onPointerCancel: (e) => _onPointerEnd(e, viewportSize),
-                  child: CustomPaint(
-                    size: viewportSize,
-                    isComplex: true,
-                    willChange: true,
-                    painter: _LiveScreenPainter(
-                      image: frame,
-                      touchPosition: _touchIndicatorPos,
-                      accentColor: widget.accentColor,
-                      renderMode: widget.renderMode,
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      size: viewportSize,
+                      isComplex: true,
+                      willChange: true,
+                      painter: _LiveScreenPainter(
+                        frameListenable: stream.frameListenable,
+                        touchListenable: _touchIndicatorNotifier,
+                        accentColor: widget.accentColor,
+                        renderMode: widget.renderMode,
+                      ),
                     ),
                   ),
                 ),
@@ -762,9 +772,12 @@ class _InteractivePhoneViewportState extends State<_InteractivePhoneViewport> {
           );
         }
 
-        return _ViewportPlaceholder(
-          service: widget.service,
-          stream: stream,
+        return ListenableBuilder(
+          listenable: stream,
+          builder: (context, _) => _ViewportPlaceholder(
+            service: widget.service,
+            stream: stream,
+          ),
         );
       },
     );
@@ -772,20 +785,40 @@ class _InteractivePhoneViewportState extends State<_InteractivePhoneViewport> {
 }
 
 class _LiveScreenPainter extends CustomPainter {
-  const _LiveScreenPainter({
-    required this.image,
-    required this.touchPosition,
+  _LiveScreenPainter({
+    required this.frameListenable,
+    required this.touchListenable,
     required this.accentColor,
     required this.renderMode,
-  });
+  })  : _imagePaint = Paint()
+          ..filterQuality = renderMode.filterQuality
+          ..isAntiAlias = renderMode != DisplayRenderMode.crisp,
+        _touchFillPaint = Paint()
+          ..color = accentColor.withValues(alpha: 0.35)
+          ..style = PaintingStyle.fill,
+        _touchRingPaint = Paint()
+          ..color = accentColor.withValues(alpha: 0.85)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.8,
+        super(
+          repaint: Listenable.merge(<Listenable>[
+            frameListenable,
+            touchListenable,
+          ]),
+        );
 
-  final ui.Image image;
-  final Offset? touchPosition;
+  final ValueListenable<ui.Image?> frameListenable;
+  final ValueListenable<Offset?> touchListenable;
   final Color accentColor;
   final DisplayRenderMode renderMode;
+  final Paint _imagePaint;
+  final Paint _touchFillPaint;
+  final Paint _touchRingPaint;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final image = frameListenable.value;
+    if (image == null) return;
     final srcRect = Rect.fromLTWH(
       0,
       0,
@@ -793,31 +826,19 @@ class _LiveScreenPainter extends CustomPainter {
       image.height.toDouble(),
     );
     final dstRect = Offset.zero & size;
-    final isCrisp = renderMode == DisplayRenderMode.crisp;
+    canvas.drawImageRect(image, srcRect, dstRect, _imagePaint);
 
-    final paint = Paint()
-      ..filterQuality = renderMode.filterQuality
-      ..isAntiAlias = !isCrisp;
-    canvas.drawImageRect(image, srcRect, dstRect, paint);
-
-    final touch = touchPosition;
+    final touch = touchListenable.value;
     if (touch != null) {
-      final fillPaint = Paint()
-        ..color = accentColor.withValues(alpha: 0.35)
-        ..style = PaintingStyle.fill;
-      final ringPaint = Paint()
-        ..color = accentColor.withValues(alpha: 0.85)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.8;
-      canvas.drawCircle(touch, 6, fillPaint);
-      canvas.drawCircle(touch, 11, ringPaint);
+      canvas.drawCircle(touch, 6, _touchFillPaint);
+      canvas.drawCircle(touch, 11, _touchRingPaint);
     }
   }
 
   @override
   bool shouldRepaint(covariant _LiveScreenPainter oldDelegate) {
-    return !identical(oldDelegate.image, image) ||
-        oldDelegate.touchPosition != touchPosition ||
+    return !identical(oldDelegate.frameListenable, frameListenable) ||
+        !identical(oldDelegate.touchListenable, touchListenable) ||
         oldDelegate.accentColor != accentColor ||
         oldDelegate.renderMode != renderMode;
   }
