@@ -69,6 +69,19 @@ enum EmulatorState {
       this == EmulatorState.stopping;
 }
 
+/// Decision returned by [EmulatorProcessService.resolveAdbSerialDecision].
+class AdbSerialDecision {
+  const AdbSerialDecision({
+    this.selectedSerial,
+    this.shouldConnectTcp = false,
+    this.shouldDisconnectTcp = false,
+  });
+
+  final String? selectedSerial;
+  final bool shouldConnectTcp;
+  final bool shouldDisconnectTcp;
+}
+
 /// Manages emulator lifecycle via `scripts\launch_emu.ps1` / `stop_emu.ps1`
 /// and dispatches hardware key events over the authenticated QEMU1 console.
 class EmulatorProcessService extends ChangeNotifier {
@@ -128,6 +141,8 @@ class EmulatorProcessService extends ChangeNotifier {
   final List<String> _recentEvents = <String>[];
 
   Timer? _healthTimer;
+  DateTime? _adbPortFirstSeenAt;
+  DateTime? _lastTcpConnectAttemptAt;
   int _operationGeneration = 0;
   bool _disposed = false;
 
@@ -239,6 +254,7 @@ class EmulatorProcessService extends ChangeNotifier {
     final activeAvd = activeSlot.avdName;
     final gen = ++_operationGeneration;
     _stopHealthMonitor();
+    _resetSerialProbeState();
     final bootStopwatch = Stopwatch()..start();
     _setState(
       EmulatorState.starting,
@@ -346,6 +362,7 @@ class EmulatorProcessService extends ChangeNotifier {
 
     final gen = ++_operationGeneration;
     _stopHealthMonitor();
+    _resetSerialProbeState();
     _setState(EmulatorState.stopping, detail: 'Stopping emulator cleanly...');
     _recordEvent('Stopping emulator on port $consolePort');
 
@@ -707,27 +724,151 @@ class EmulatorProcessService extends ChangeNotifier {
     _healthTimer = null;
   }
 
-  Future<String?> _resolveAdbSerial() async {
+  void _resetSerialProbeState() {
+    _adbPortFirstSeenAt = null;
+    _lastTcpConnectAttemptAt = null;
+  }
+
+  /// Pure decision helper implementing the single-serial ADB policy:
+  /// 1. Prefer `emulator-<port>` when `device` (and disconnect duplicate TCP).
+  /// 2. If `emulator-<port>` is present in any other state (`offline`, etc.),
+  ///    wait without invoking `adb connect 127.0.0.1:<port+1>`.
+  /// 3. Reuse `127.0.0.1:<port+1>` if already `device`.
+  /// 4. Only connect TCP fallback when `emulator-<port>` is absent and TCP
+  ///    port has remained open for >= 10 seconds (throttled to 10s intervals).
+  static AdbSerialDecision resolveAdbSerialDecision(
+    String adbDevicesOutput, {
+    required int consolePort,
+    required bool tcpPortOpen,
+    required Duration? tcpPortOpenDuration,
+    Duration? sinceLastConnectAttempt,
+  }) {
+    final normalized = adbDevicesOutput.replaceAll('\r\n', '\n');
     final preferred = 'emulator-$consolePort';
+    final fallback = '127.0.0.1:${consolePort + 1}';
+
+    final preferredOnline = RegExp(
+      '^${RegExp.escape(preferred)}\\s+device\$',
+      multiLine: true,
+    ).hasMatch(normalized);
+    final preferredPresent = RegExp(
+      '^${RegExp.escape(preferred)}\\b',
+      multiLine: true,
+    ).hasMatch(normalized);
+    final fallbackOnline = RegExp(
+      '^${RegExp.escape(fallback)}\\s+device\$',
+      multiLine: true,
+    ).hasMatch(normalized);
+    final fallbackPresent = RegExp(
+      '^${RegExp.escape(fallback)}\\b',
+      multiLine: true,
+    ).hasMatch(normalized);
+
+    if (preferredOnline) {
+      return AdbSerialDecision(
+        selectedSerial: preferred,
+        shouldDisconnectTcp: fallbackPresent,
+      );
+    }
+    if (preferredPresent) {
+      return const AdbSerialDecision();
+    }
+    if (fallbackOnline) {
+      return AdbSerialDecision(selectedSerial: fallback);
+    }
+
+    const waitThreshold = Duration(seconds: 10);
+    final openLongEnough =
+        tcpPortOpen && tcpPortOpenDuration != null && tcpPortOpenDuration >= waitThreshold;
+    final throttleReady =
+        sinceLastConnectAttempt == null || sinceLastConnectAttempt >= waitThreshold;
+    if (openLongEnough && throttleReady) {
+      return const AdbSerialDecision(shouldConnectTcp: true);
+    }
+    return const AdbSerialDecision();
+  }
+
+  Future<String?> _resolveAdbSerial() async {
     final fallback = '127.0.0.1:$adbPort';
-
     var devicesOut = await _runAdb(<String>['devices']);
-    if (_isDeviceOnline(devicesOut, preferred)) {
-      return preferred;
-    }
-    if (_isDeviceOnline(devicesOut, fallback)) {
-      return fallback;
+    final preferred = 'emulator-$consolePort';
+
+    final quick = resolveAdbSerialDecision(
+      devicesOut,
+      consolePort: consolePort,
+      tcpPortOpen: false,
+      tcpPortOpenDuration: null,
+    );
+    if (quick.selectedSerial != null) {
+      if (quick.shouldDisconnectTcp) {
+        await _runAdb(<String>['disconnect', fallback]);
+      }
+      _resetSerialProbeState();
+      return quick.selectedSerial;
     }
 
-    await _runAdb(<String>['connect', fallback]);
-    devicesOut = await _runAdb(<String>['devices']);
-    if (_isDeviceOnline(devicesOut, preferred)) {
-      return preferred;
+    final preferredPresent = RegExp(
+      '^${RegExp.escape(preferred)}\\b',
+      multiLine: true,
+    ).hasMatch(devicesOut.replaceAll('\r\n', '\n'));
+    if (preferredPresent) {
+      _resetSerialProbeState();
+      return null;
     }
-    if (_isDeviceOnline(devicesOut, fallback)) {
-      return fallback;
+
+    final tcpOpen = await _isTcpPortOpen(adbPort);
+    final now = DateTime.now();
+    if (tcpOpen) {
+      _adbPortFirstSeenAt ??= now;
+    } else {
+      _adbPortFirstSeenAt = null;
+      return null;
+    }
+
+    final decision = resolveAdbSerialDecision(
+      devicesOut,
+      consolePort: consolePort,
+      tcpPortOpen: tcpOpen,
+      tcpPortOpenDuration: now.difference(_adbPortFirstSeenAt!),
+      sinceLastConnectAttempt: _lastTcpConnectAttemptAt == null
+          ? null
+          : now.difference(_lastTcpConnectAttemptAt!),
+    );
+
+    if (decision.shouldConnectTcp) {
+      _lastTcpConnectAttemptAt = now;
+      await _runAdb(<String>['connect', fallback]);
+      devicesOut = await _runAdb(<String>['devices']);
+      final post = resolveAdbSerialDecision(
+        devicesOut,
+        consolePort: consolePort,
+        tcpPortOpen: true,
+        tcpPortOpenDuration: now.difference(_adbPortFirstSeenAt!),
+        sinceLastConnectAttempt: Duration.zero,
+      );
+      if (post.shouldDisconnectTcp) {
+        await _runAdb(<String>['disconnect', fallback]);
+      }
+      if (post.selectedSerial != null) {
+        _resetSerialProbeState();
+      }
+      return post.selectedSerial;
     }
     return null;
+  }
+
+  Future<bool> _isTcpPortOpen(int port) async {
+    try {
+      final socket = await Socket.connect(
+        '127.0.0.1',
+        port,
+        timeout: const Duration(milliseconds: 300),
+      );
+      socket.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<bool> _isBootCompleted(String serial) async {
@@ -735,11 +876,6 @@ class EmulatorProcessService extends ChangeNotifier {
       <String>['-s', serial, 'shell', 'getprop', 'sys.boot_completed'],
     );
     return out.trim() == '1';
-  }
-
-  bool _isDeviceOnline(String adbDevicesOutput, String serial) {
-    final pattern = RegExp('^${RegExp.escape(serial)}\\s+device\$', multiLine: true);
-    return pattern.hasMatch(adbDevicesOutput.replaceAll('\r\n', '\n'));
   }
 
   Future<String> _runAdb(List<String> args) async {

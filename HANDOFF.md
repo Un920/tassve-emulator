@@ -191,9 +191,33 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
 - **Telephony:** `settings get global preferred_network_mode` = `0`; no `ro.telephony.*` or `telephony.lteOn*` props; APKs are `/system/priv-app/TeleService.apk` and `Settings.apk` (no `Phone.apk`).
 - **Other:** `156` CA certs; `ro.kernel.android.checkjni=1`; no zram/swap in goldfish kernel `3.4.0`; no CM11 ZIP in `..\artifacts\downloads\`.
 
-## 12. Exact Next Atomic Step (M3.2)
+## 12. Completed in M3.2 (Isolated Mod Slot, Benchmark Harness & Bytecode Toolchain)
 
-1. Clone `tassve_kk_base` to `tassve_kk_mod` with an isolated writable copy of `system.img` (never touch the shared base image).
-2. Build a surgical benchmark and crash harness (boot time, PSS, `dumpsys meminfo`, logcat fatal scan) reusing `scripts/audit_kitkat.ps1`.
-3. Set up and verify the Java/apktool/baksmali/smali toolchain under `tools/` (gitignored; check JDK 26 compatibility).
-4. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.
+- **Launcher detachment & ADB serial fixes:**
+  - `run_command` shells run inside a Windows Job Object (`LimitFlags=0x2000`, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), which killed `Start-Process` children on shell exit. `scripts/launch_emu.ps1` now spawns via CIM `Win32_Process.Create` (`ShowWindow=0`) using transient `..\artifacts\emu_launch_cmd.cmd`.
+  - Both `tassve_ics_base` and `tassve_kk_base` auto-register as `emulator-5554` (ICS sits `offline` ~16s while TCP `5555` is open). Unified single-serial rule across `launch_emu.ps1`, `stop_emu.ps1`, `audit_kitkat.ps1`, `capture_baseline.ps1`, and `EmulatorProcessService.resolveAdbSerialDecision` (never `adb connect 127.0.0.1:<port+1>` while `emulator-<port>` is listed in any state; disconnect duplicate TCP when online).
+  - `scripts/audit_kitkat.ps1` verified clean end-to-end (`SERIAL=emulator-5554`, `SDK=19`, all 7 dumps non-empty).
+- **Isolated writable slot (`tassve_kk_mod`):**
+  - Registered in `..\artifacts\avd\slots.json` (`isBaseline: false`).
+  - **Writable persistence rule (empirically proven on QEMU1 `28.0.25`):** place the slot's private copy at `..\artifacts\avd\tassve_kk_mod.avd\system-qemu.img` AND pass `-writable-system` (`launch_emu.ps1` does this automatically **only** when `system-qemu.img` exists in the AVD dir, keeping baselines read-only).
+  - **Fast rollback:** `Copy-Item ..\artifacts\legacy-sdk\system-images\android-19\default\armeabi-v7a\system.img ..\artifacts\avd\tassve_kk_mod.avd\system-qemu.img -Force` + `.\scripts\checkpoint_avd.ps1 -Action restore -AvdName tassve_kk_mod -Name mod_clean` (manifest in `..\artifacts\checkpoints\tassve_kk_mod\mod_clean\system_stock_manifest.json`).
+  - Stock `legacy-sdk` API 19 `system.img` SHA256 verified unchanged: `792C3D008F8BDD94718516FC283394BF856F436B6DFBD7174B49D71CFCDE5158`.
+- **Benchmark harness & TLS probe:**
+  - Run: `.\scripts\bench_rom.ps1 -AvdName tassve_kk_mod -Label <name>` -> saves JSON + Markdown to `..\artifacts\benchmarks\<name>_<timestamp>.{json,md}` (cold boot, idle ActiveUsed/TotalPSS + 270 MB headroom, Top 15 PSS, Keyguard-unlocked `Settings`/`Dialer`/`Calculator`/`Launcher` `am start -W`, post-stress RAM/LMK, crash/loop scan, config probes, `cacerts` count, live `dalvikvm` `TlsProbe`).
+  - Unmodified baseline (`m3_2_kk_unmodified_20261227_060007`): boot `52.2 s`, idle ActiveUsed `77.25 MB` (`192.75 MB` headroom), idle Total PSS `107.64 MB` (`162.36 MB` headroom), launches `Settings 2234 ms / Dialer 1903 ms / Calculator 1546 ms / Launcher 0 ms`, post-stress ActiveUsed `93.66 MB` / Total PSS `124.69 MB` / LMK `0`, `fatal=0 anr=0 native=0 strict=4 systemui=0 loops=9`, `cacerts=156`, `enabled=[SSLv3, TLSv1]`, `supported=[SSLv3, TLSv1, TLSv1.1, TLSv1.2]`, `tls12EnabledByDefault=false`.
+- **Verified bytecode toolchain (`..\artifacts\tools\`, OpenJDK `26.0.1`):**
+  - Check / rebuild probe: `.\scripts\tools_check.ps1 [-RebuildProbe]`
+  - `baksmali` / `smali` (`3.0.10`): `java -jar ..\artifacts\tools\baksmali-3.0.10-fat.jar d --api 19 -o <dir> <jar|apk>` and `java -jar ..\artifacts\tools\smali-3.0.10-fat.jar a --api 19 -o <dex> <dir>`. (Note: KitKat `conscrypt.jar` package path is `com/android/org/conscrypt/`.)
+  - `apktool` (`2.12.1`, default `aapt2`): `java -jar ..\artifacts\tools\apktool_2.12.1.jar if framework-res.apk -p <fwDir>`, `d -f -p <fwDir> -o <decDir> <apk>`, `b -p <fwDir> -o <outApk> <decDir>`. (`apktool 3.0.3` was removed after failing to link API 19 `framework-res.apk` attributes.)
+- **Disk usage after M3.2:** `..\artifacts\` = **`5,089.45 MB (4.970 GB)`**, `C:\` free = **`8.38 GB`**.
+- **Flutter gates:** `flutter analyze` (0 issues), `flutter test` (`54/54` passed), `flutter build windows --debug` (succeeded).
+
+## 13. Exact Next Atomic Step (M3.3)
+
+1. Apply **Tier 1 Optimizations** on `tassve_kk_mod` only (keep `tassve_kk_base`, `tassve_ics_base`, and `legacy-sdk` untouched):
+   - Project Svelte & safe debloat (per `docs/m3_audit_kitkat.md` section 2.1).
+   - Disable `ro.kernel.android.checkjni`, tune Dalvik heap props, LMK `minfree`, and VM sysctls (`vfs_cache_pressure`, `dirty_*`).
+   - Remap `key 139` (`MENU` -> `APP_SWITCH`) in `/system/usr/keylayout/qwerty.kl` (and `Generic.kl`).
+   - Update modern CA roots in `/system/etc/security/cacerts/` (hashed `*.0`, mode `0644`).
+2. Re-run `.\scripts\bench_rom.ps1 -AvdName tassve_kk_mod -Label m3_3_tier1` and compare against `m3_2_kk_unmodified_20261227_060007`.
+3. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.

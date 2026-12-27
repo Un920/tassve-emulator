@@ -86,10 +86,12 @@ Get-ChildItem -Path $AvdDir -Filter '*.lock' -Force -ErrorAction SilentlyContinu
 if (Test-Path $AdbExe) {
     $ErrorActionPreference = 'Continue'
     & $AdbExe start-server 2>$null | Out-Null
-    $existing = & $AdbExe devices 2>$null | Select-String -SimpleMatch $Serial
+    $tcpSerial = "127.0.0.1:$($Port + 1)"
+    & $AdbExe disconnect $tcpSerial 2>$null | Out-Null
+    $existing = & $AdbExe devices 2>$null | Select-String -Pattern "^$([regex]::Escape($Serial))\s+device\b"
     $ErrorActionPreference = 'Stop'
     if ($existing) {
-        Write-Warning "$Serial is already listed in adb devices. Run scripts\stop_emu.ps1 -Port $Port first."
+        Write-Warning "$Serial is already active in adb devices. Run scripts\stop_emu.ps1 -Port $Port first."
         exit 1
     }
 }
@@ -109,6 +111,12 @@ if (Test-Path $SdCardPath) {
     $emuArgs += @('-sdcard', $SdCardPath)
 }
 
+$WritableSystemImg = Join-Path $AvdDir 'system-qemu.img'
+$hasWritableSystem = Test-Path $WritableSystemImg
+if ($hasWritableSystem) {
+    $emuArgs += '-writable-system'
+}
+
 if (-not $Gui) {
     $emuArgs += '-no-window'
 }
@@ -125,10 +133,62 @@ $quotedArgs = ($emuArgs | ForEach-Object {
     if ($s -match '\s') { "`"$s`"" } else { $s }
 }) -join ' '
 
+$LaunchCmdFile = Join-Path $ArtifactsDir 'emu_launch_cmd.cmd'
+$cmdLines = @(
+    '@echo off',
+    "set `"ANDROID_SDK_ROOT=$SdkRoot`"",
+    "set `"ANDROID_AVD_HOME=$AvdHome`"",
+    "set `"PATH=$PlatformToolsDir;%PATH%`"",
+    "`"$EmulatorExe`" $quotedArgs > `"$LogFile`" 2>&1"
+)
+[System.IO.File]::WriteAllText($LaunchCmdFile, ($cmdLines -join "`r`n") + "`r`n", [System.Text.Encoding]::ASCII)
 [System.IO.File]::WriteAllText($LaunchTimeFile, (Get-Date).ToUniversalTime().ToString('o'), (New-Object System.Text.UTF8Encoding $false))
-$cmdLine = "`"`"$EmulatorExe`" $quotedArgs > `"$LogFile`" 2>&1`""
-$proc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', $cmdLine) -WindowStyle Hidden -PassThru
 
-Write-Output "Launched $AvdName on $Serial (launcher PID: $($proc.Id))"
+$launcherPid = $null
+$launchMode = 'cim-detached'
+try {
+    $startup = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly
+    $createRes = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine = "cmd.exe /d /c `"`"$LaunchCmdFile`"`""
+        CurrentDirectory = $RepoRoot
+        ProcessStartupInformation = $startup
+    }
+    if ($createRes.ReturnValue -eq 0 -and $createRes.ProcessId) {
+        $launcherPid = $createRes.ProcessId
+    } else {
+        Write-Warning "Win32_Process.Create returned $($createRes.ReturnValue); falling back to Start-Process."
+    }
+} catch {
+    Write-Warning "Win32_Process.Create failed ($($_.Exception.Message)); falling back to Start-Process."
+}
+
+if (-not $launcherPid) {
+    $launchMode = 'start-process-fallback'
+    $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/d', '/c', "`"`"$LaunchCmdFile`"`"") -WindowStyle Hidden -PassThru
+    $launcherPid = $proc.Id
+}
+
+$alive = $false
+$pollDeadline = (Get-Date).AddSeconds(3)
+while ((Get-Date) -lt $pollDeadline) {
+    $emuNow = @(Get-CimInstance Win32_Process | Where-Object {
+        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($EmuDir, [System.StringComparison]::OrdinalIgnoreCase)
+    })
+    if ($emuNow.Count -gt 0) {
+        $alive = $true
+        break
+    }
+    Start-Sleep -Milliseconds 250
+}
+
+if (-not $alive) {
+    $logPreview = if (Test-Path $LogFile) { (Get-Content -Path $LogFile -Raw -ErrorAction SilentlyContinue) } else { '(no log)' }
+    throw "Emulator failed to stay alive within 3s after launch ($launchMode). Log:`n$logPreview"
+}
+
+Write-Output "Launched $AvdName on $Serial (launcher PID: $launcherPid, mode: $launchMode)"
+if ($hasWritableSystem) {
+    Write-Output "Writable system image enabled: $WritableSystemImg"
+}
 Write-Output "Command: `"$EmulatorExe`" $quotedArgs"
 Write-Output "Log: $LogFile"

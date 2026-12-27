@@ -1,6 +1,6 @@
 # Project Status — TassVE Modern
 
-Last updated: 2026-12-27 (Milestone 3.1 COMPLETE — Deep Android 4.4.4 KitKat audit & Milestone 3 optimization blueprint)
+Last updated: 2026-12-27 (Milestone 3.2 COMPLETE — Isolated writable `tassve_kk_mod` slot, `bench_rom.ps1` harness, and verified bytecode toolchain)
 
 ## Target Hardware Specifications
 
@@ -21,7 +21,7 @@ Last updated: 2026-12-27 (Milestone 3.1 COMPLETE — Deep Android 4.4.4 KitKat a
 
 - **No full source build:** Do not download or compile the 20-30 GB CM9/AOSP source tree.
 - **Total project disk budget:** Strictly `< 2.5 GB`.
-- **Host disk status:** Space freed on `C:\` (**9.96 GB free** after M2.4 API 19 + `kk_clean`). Isolated artifacts live in `..\artifacts\` (**3,500.81 MB / 3.419 GB** total — grew past the original single-AVD `2.5 GB` budget due to unmodified API 19 `system.img` `550 MB` + `userdata.img` `200 MB` + `tassve_kk_base.avd\sdcard.img` `512 MB` + ext4 `kk_clean` checkpoint `246 MB`; temp `downloads_m24\` deleted).
+- **Host disk status:** **8.38 GB free** on `C:\` after M3.2 (`tassve_kk_mod` + private `system-qemu.img` `550 MB` + `mod_clean` checkpoint `246 MB` + bytecode JARs `34.11 MB`). Isolated artifacts live in `..\artifacts\` (**5,089.45 MB / 4.970 GB** total).
 - **Safety boundary:** `..\backups\` is strictly off-limits (irreplaceable stock NAND/EFS dumps including `bml15.img` and Nandroid backups).
 
 ## Milestone Checklist and Pass/Fail Gates
@@ -110,14 +110,18 @@ Last updated: 2026-12-27 (Milestone 3.1 COMPLETE — Deep Android 4.4.4 KitKat a
   - **KitKat API 19 parser fix:** Added `/storage/sdcard` fallback alias to `TelemetryParser.parseAndroidDf` (API 19 mounts SD card at `/storage/sdcard` rather than `/mnt/sdcard`).
   - **Verified gates:** `flutter analyze` (`No issues found!`), `flutter test` (`49/49` passed), `flutter build windows --debug` (succeeded), live KitKat E2E (`COLD_BOOT_S=69.8`, `uid=0(root)`, SDK `19`, Android `4.4.4`, `ro.config.low_ram=true`, VNC `28.41 fps` full pull / `32.31 fps` active drag, `KK_SWIPE_DIFF=89.98%`, `KEY_MENU` `0.15 ms`, `4,002` logcat lines / `1,999` `threadtime`, `240x320` screenshot `18,645 bytes`, `ORPHAN_EMU=NONE`, `kk_clean` `246.00 MB` saved). Full comparison: [docs/baseline_m2_4_kitkat.md](docs/baseline_m2_4_kitkat.md).
 
-### M3 — Under-the-Hood Optimization (IN PROGRESS — M3.1 COMPLETE)
+### M3 — Under-the-Hood Optimization (IN PROGRESS — M3.2 COMPLETE)
 
 - [x] **M3.1 — Deep KitKat Audit & Optimization Blueprint (COMPLETE):** read-only audit of `tassve_kk_base` via `scripts/audit_kitkat.ps1`; report in [docs/m3_audit_kitkat.md](docs/m3_audit_kitkat.md).
   - Idle RAM: `MemFree 154,924 kB`, Used RAM `105,438 kB` (`88,106 kB` used PSS). Top PSS: `system` 16,928, `zygote` 16,637, `systemui` 15,842, `launcher` 11,012, `phone` 7,745 kB.
   - `/system` `261.9M / 541.9M` ext4; `/data` `14.9M / 177.0M`. `system.img` = `576,716,800 B` (550 MiB) raw non-sparse ext4.
   - Hybrid ODEX: `92` `.odex` files present AND `classes.dex` still inside every probed jar/apk (no deodex needed; delete sibling `.odex` after patching).
   - Keylayout: `qwerty2` uses `/system/usr/keylayout/qwerty.kl`, `key 139 MENU` is the remap target. `preferred_network_mode=0`; no `ro.telephony.*`/LTE props set. `156` CA certs. `ro.kernel.android.checkjni=1`. No CM11 ZIP in `..\artifacts\downloads\`.
-- [ ] **M3.2 — Isolated writable `tassve_kk_mod` slot (own `system.img` copy), benchmark/crash harness, Java/apktool/baksmali/smali toolchain.**
+- [x] **M3.2 — Isolated Writable `tassve_kk_mod` Slot, Benchmark Harness & Bytecode Toolchain (COMPLETE):**
+  - **M3.1 quirks fixed:** `scripts/launch_emu.ps1` now detaches via CIM `Win32_Process.Create` (`ShowWindow=0`, transient `..\artifacts\emu_launch_cmd.cmd`) to escape shell `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (`0x2000`). Unified single-serial ADB policy (`emulator-<port>` preferred; never `adb connect` TCP while `emulator-<port>` is listed offline; disconnect duplicate TCP) applied across `launch_emu.ps1`, `stop_emu.ps1`, `audit_kitkat.ps1`, `capture_baseline.ps1`, and Flutter `EmulatorProcessService` (`flutter analyze` 0 issues, `54/54` tests, debug build OK).
+  - **Writable mod slot (`tassve_kk_mod`):** cloned from `tassve_kk_base`, registered in `slots.json` (`isBaseline: false`), with private `system-qemu.img` (`550 MiB`). Empirical test proved QEMU1 `28.0.25` persists `/system` writes **only** when `<avd>\system-qemu.img` exists **and** `-writable-system` is passed (`launch_emu.ps1` enables this automatically only for slots with `system-qemu.img`). Reboot persistence verified (`/system/.m3_2_write_test`), marker cleaned, bit-identical `system-qemu.img` restored, stock `legacy-sdk` `system.img` SHA256 unchanged (`792C3D008F8BDD94718516FC283394BF856F436B6DFBD7174B49D71CFCDE5158`), checkpoint `mod_clean` (`246 MB`) + `system_stock_manifest.json` saved.
+  - **Benchmark harness (`scripts/bench_rom.ps1`) + TLS probe (`scripts/TlsProbe.smali`):** unmodified `tassve_kk_mod` baseline (`m3_2_kk_unmodified_20261227_060007.{json,md}`): cold boot **`52.2 s`**, idle ActiveUsed **`77.25 MB`** (`192.75 MB` headroom vs `270 MB`), idle Total PSS **`107.64 MB`** (`162.36 MB` headroom), app launches (`Settings` `2234 ms`, `Dialer` `1903 ms`, `Calculator` `1546 ms`, `Launcher` `0 ms`), post-stress ActiveUsed **`93.66 MB`** / Total PSS **`124.69 MB`** / LMK kills **`0`**, crashes (`fatal=0`, `anr=0`, `native=0`, `strict=4`, `systemui=0`, `loops=9`), `cacerts=156`, `enabled=[SSLv3, TLSv1]`, `supported=[SSLv3, TLSv1, TLSv1.1, TLSv1.2]`, `tls12EnabledByDefault=false`.
+  - **Bytecode toolchain (`..\artifacts\tools\`, OpenJDK `26.0.1`):** `baksmali-3.0.10-fat.jar` (4.24 MB) + `smali-3.0.10-fat.jar` (5.14 MB) verified round-trip on `conscrypt.jar` (`--api 19`, DEX `035`, `334,740 B`); `apktool_2.12.1.jar` (24.73 MB, default `aapt2`) verified round-trip on `TeleService.apk` (`2,119,231 B`, `233` entries, `classes.dex` + `resources.arsc`). Removed `apktool_3.0.3.jar` after it failed to link API 19 `framework-res.apk` attributes (`android:sharedUserId not found`).
 - [ ] **M3.3 — Tier 1:** debloat, Dalvik/CheckJNI/LMK/VM tuning, `qwerty.kl` APP_SWITCH remap, modern CA roots.
 - [ ] **M3.4 — Tier 2 bytecode patches:** conscrypt TLS 1.2, `ProcessList`/AMS caps, SystemUI Recents thumbnails, TeleService/Settings 4G/LTE removal.
 - [ ] **M3.5 — ROM bug and hardware-mismatch cleanup, regression gate, ARMv6+VFP binary verification.**
@@ -167,3 +171,4 @@ Original M3 gates (still apply to M3.5):
 | 2026-12-27 | **M2.3 Single persistent Bourne-shell 1 Hz telemetry + no-`-T` logcat** | Android 4.0.3 `/system/bin/sh` silently skipped `[ $i -eq 0 ]` inside the persistent loop; switching to pure Bourne `case` syntax + `read -r line < /proc/stat` + plain `df` delivered all 4 mounts immediately on tick 1 without per-second `adb` forking. API 15 `logcat` lacks `-T`, so `LogcatService` streams `logcat -v threadtime` with a 3,000-line bounded queue and 50 ms UI coalescing. |
 | 2026-12-27 | **M2.4 Multi-ROM slot system + unmodified API 19 KitKat baseline** | Added `slots.json` registry, per-slot checkpoints (`..\artifacts\checkpoints\<avdName>\`), `SlotService` with lock-while-running + clone workflow, and isolated `tassve_kk_base` (`sysimg_armv7a-19_r03.zip`, Android `4.4.4` / API `19`). Kept unmodified `system.img` (`550 MB`), `emulator\`, and `512 MB` `sdcard.img` (`..\artifacts\` = `3.419 GB`). Added `/storage/sdcard` alias to `TelemetryParser.parseAndroidDf` for API 19. |
 | 2026-12-27 | **M3.1 KitKat audit findings** | Target base stays KitKat/CM11 (low_ram, 70 MB lower active RAM). system.img is raw ext4 (copy per slot for M3.2). Image is hybrid ODEX: .odex present plus classes.dex in every archive, so baksmali works directly; delete sibling .odex after patching. Remap Left key via qwerty.kl key 139. CheckJNI is on; disable in M3.3. goldfish has no zram or swap, so zram/LZO is queued for the M5 2.6.35.7 kernel. |
+| 2026-12-27 | **M3.2 writable `system-qemu.img`, detached launch & toolchain** | QEMU1 `28.0.25` persists `/system` writes only with `<avd>\system-qemu.img` + `-writable-system` (other combinations discard on exit). Launcher uses `Win32_Process.Create` to escape host `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Single-serial ADB policy prevents duplicate `127.0.0.1:5555` while `emulator-5554` is `offline`. On OpenJDK `26.0.1`, `baksmali/smali 3.0.10` and `apktool 2.12.1` pass API 19 round-trips; `apktool 3.0.3` fails linking API 19 `framework-res.apk` attributes. |

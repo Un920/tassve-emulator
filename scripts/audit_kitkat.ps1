@@ -32,19 +32,39 @@ function Test-TcpPort {
     } catch { return $false } finally { $c.Close() }
 }
 
-# ---- Serial resolution (never create dual transports) ----
+# ---- Serial resolution (prefer emulator-<port>; never create dual transports) ----
 $deadline = (Get-Date).AddSeconds($BootTimeoutSeconds)
 $portSeenAt = $null
+$lastConnectAt = $null
 while (-not $Serial -and (Get-Date) -lt $deadline) {
     $devs = (& $AdbExe devices 2>$null | Out-String)
-    if ($devs -match "(?m)^$([regex]::Escape($TcpSerial))\s+device\b") { $Serial = $TcpSerial; break }
-    if ($devs -match "(?m)^$([regex]::Escape($EmuSerial))\s+device\b") { $Serial = $EmuSerial; break }
+    if ($devs -match "(?m)^$([regex]::Escape($EmuSerial))\s+device\b") {
+        if ($devs -match "(?m)^$([regex]::Escape($TcpSerial))\b") {
+            & $AdbExe disconnect $TcpSerial 2>&1 | Out-Null
+        }
+        $Serial = $EmuSerial
+        break
+    }
+    if ($devs -match "(?m)^$([regex]::Escape($EmuSerial))\b") {
+        # Wait for emulator-<port> to transition from offline/unauthorized; never add TCP duplicate.
+        Start-Sleep -Seconds 2
+        continue
+    }
+    if ($devs -match "(?m)^$([regex]::Escape($TcpSerial))\s+device\b") {
+        $Serial = $TcpSerial
+        break
+    }
     if (Test-TcpPort -TargetPort ($Port + 1)) {
         if (-not $portSeenAt) { $portSeenAt = Get-Date }
-        if (((Get-Date) - $portSeenAt).TotalSeconds -ge 10 -and $devs -notmatch [regex]::Escape($EmuSerial)) {
+        $openFor = ((Get-Date) - $portSeenAt).TotalSeconds
+        $sinceTry = if ($lastConnectAt) { ((Get-Date) - $lastConnectAt).TotalSeconds } else { 999 }
+        if ($openFor -ge 10 -and $sinceTry -ge 10) {
+            $lastConnectAt = Get-Date
             & $AdbExe connect $TcpSerial 2>&1 | Out-Null
             Start-Sleep -Seconds 1
         }
+    } else {
+        $portSeenAt = $null
     }
     Start-Sleep -Seconds 2
 }

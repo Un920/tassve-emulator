@@ -68,16 +68,16 @@ function Send-ConsoleKill {
 
 $ErrorActionPreference = 'Continue'
 $adbList = (& $AdbExe devices 2>$null | Out-String)
-if ($adbList -match [regex]::Escape($Serial)) {
+if ($adbList -match "(?m)^$([regex]::Escape($Serial))\s+device\b") {
     Write-Output "Sending emu kill to $Serial..."
     & $AdbExe -s $Serial emu kill 2>&1 | ForEach-Object { Write-Output $_ }
 } elseif (Send-ConsoleKill -ConsolePort $Port) {
     Write-Output "Sent authenticated console kill to 127.0.0.1:$Port..."
-} elseif ($adbList -match [regex]::Escape($TcpSerial)) {
+} elseif ($adbList -match "(?m)^$([regex]::Escape($TcpSerial))\s+device\b") {
     Write-Output "Sending emu kill to $TcpSerial..."
     & $AdbExe -s $TcpSerial emu kill 2>&1 | ForEach-Object { Write-Output $_ }
 } else {
-    Write-Output "$Serial not listed in adb devices; checking isolated emulator processes..."
+    Write-Output "$Serial not listed online in adb devices; checking isolated emulator processes..."
 }
 
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
@@ -85,12 +85,14 @@ while ((Get-Date) -lt $deadline) {
     $adbNow = (& $AdbExe devices 2>$null | Out-String)
     $inAdb = ($adbNow -match [regex]::Escape($Serial)) -or ($adbNow -match [regex]::Escape($TcpSerial))
     $procs = @(Get-IsolatedEmulatorProcesses)
+    if ($procs.Count -eq 0 -and ($adbNow -match [regex]::Escape($TcpSerial))) {
+        & $AdbExe disconnect $TcpSerial 2>$null | Out-Null
+        $adbNow = (& $AdbExe devices 2>$null | Out-String)
+        $inAdb = ($adbNow -match [regex]::Escape($Serial)) -or ($adbNow -match [regex]::Escape($TcpSerial))
+    }
     if (-not $inAdb -and $procs.Count -eq 0) {
         Write-Output "Emulator $Serial stopped cleanly."
         exit 0
-    }
-    if ($adbNow -match [regex]::Escape($TcpSerial) -and $procs.Count -eq 0) {
-        & $AdbExe disconnect $TcpSerial 2>$null | Out-Null
     }
     Start-Sleep -Seconds 1
 }
