@@ -240,11 +240,25 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
   - **Benchmark (`m3_4a_core_engine_20261227_073029` vs `m3_3_kk_tier1` vs `m3_2_kk_unmodified`):** boot `52.2 -> 49.8 -> 47.6 s`, idle ActiveUsed `77.25 -> 74.34 -> 72.22 MB` (`197.78 MB` headroom), idle Total PSS `107.64 -> 105.39 -> 102.56 MB`, post-stress ActiveUsed `93.66 -> 91.07 -> 80.22 MB` (`-13.44 MB`), post-stress Total PSS `124.69 -> 120.81 -> 109.06 MB` (`-15.63 MB`), `fatal=0 anr=0 native=0 strict=0 systemui=0 loops=9`, `cacerts=174`, `tls12EnabledByDefault=True`.
   - **Integrity & disk:** `ORPHAN_EMU=NONE`, stock `system.img` SHA256 unchanged (`792C3D008F8BDD94718516FC283394BF856F436B6DFBD7174B49D71CFCDE5158`), post-M3.4a manifest `..\artifacts\backups_m3_4a\m3_4a_post_manifest.json` (`system-qemu.img` `3231AEF80DCEABBC4EA5C8781600805B42E115F192D9D88308777251A0389500`). `..\artifacts\` = **`5,372.85 MB (5.247 GB)`**, `C:\` free = **`7.75 GB`**.
 
-## 15. Exact Next Atomic Step (M3.4b)
+## 15. Completed in M3.4b (UI Layer & Essential System Apps — Milestone 3.4 COMPLETE)
 
-1. **Deep Disassembly & Optimization of App-Layer Targets** on `tassve_kk_mod` only (keep `tassve_kk_base`, `tassve_ics_base`, and `legacy-sdk` untouched):
-   - **`SystemUI.apk`:** reduce Recents thumbnail size/count and shrink `ImageWallpaper` `960x800` surface.
-   - **`TeleService.apk` + `Settings.apk`:** remove 4G/LTE network-mode options (`ro.telephony.default_network=0`, `telephony.lteOnGsmDevice=0`).
-   - **Launcher / framework hotspot hunt** targeting remaining RAM/CPU wins.
-2. Re-run `.\scripts\bench_rom.ps1 -AvdName tassve_kk_mod -Label m3_4b_apps` and compare against `m3_4a_core_engine_20261227_073029`.
-3. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.
+- **Patch suite (`scripts/patches/m3_4/`, context-verified, idempotent, PowerShell 5.1, safety-gated):**
+  - `_common_m3_4b.ps1`, `00_backup_m3_4b.ps1`, `rollback_m3_4b.ps1`, `03_systemui_opt.ps1`, `04_launcher_opt.ps1`, `05_telephony_settings_opt.ps1`, `06_essential_ui_apps_opt.ps1`, `apply_m3_4b.ps1`.
+- **Fast rollback (`..\artifacts\backups_m3_4b\`, `64.33 MB`, 10 pre-M3.4b APKs/JARs + SHA-256 `manifest.json`):**
+  - Replay rollback via `.\scripts\patches\m3_4\rollback_m3_4b.ps1 -Target All|FrameworkRes|Framework|SystemUI|Keyguard|Launcher|TeleService|Settings|Essential`.
+- **Key results (full report: [docs/m3_4b_ui_apps.md](docs/m3_4b_ui_apps.md)):**
+  - **Signing:** KitKat `PackageManagerService` accepts original `META-INF` + `AndroidManifest.xml` with `ZIP_STORED` 4-byte-aligned `resources.arsc` (`sigerr=0`, `fatal=0`). `framework-res.apk` patched directly in binary `resources.arsc` (bypassing `aapt2` API 19 `styles.xml:2901` compile error).
+  - **`SystemUI.apk`:** `ImageWallpaper` `960x800` `RGBX_8888` -> `240x320` `RGB_565` (20x smaller, center-crop offset fix), `DATA_4G`/`DATA_LTE` -> `DATA_3G`, Recents max tasks `21 -> 8`, dimens `164x145dp -> 120x100dp`. Idle Ashmem `2,430 -> 106 kB (-95.6%)`, PSS `15,895 -> 13,032 kB` (`12,084 kB` final).
+  - **`Launcher2.apk`:** `1x` wallpaper request, native `120 dpi` `IconCache`, disabled offscreen `LAYER_TYPE_HARDWARE` (`9,622 -> 8,787 kB` idle / `8,568 kB` post-drawer / `7,790 kB` final).
+  - **`TeleService.apk` + `Settings.apk` + `build.prop`:** all 4G/LTE/CDMA/EvDo/Global options stripped (`3G=0`, `2G=1` verified), `ro.telephony.default_network=0`, `telephony.lteOnGsmDevice=0`, `telephony.lteOnCdmaDevice=0`, dead `Printing` header removed (`Printing visible: False`).
+  - **`framework-res.apk`:** `thumbnail_height`/`thumbnail_width` `164x145dp -> 120x100dp` (~49% smaller bitmaps).
+  - **4-way benchmark (`m3_4b_ui_apps_20261227_083330`):** idle ActiveUsed `77.25 -> 74.34 -> 72.22 -> 70.90 MB` (`199.10 MB` headroom), idle Total PSS `107.64 -> 105.39 -> 102.56 -> 99.13 MB` (`170.87 MB` headroom), post-stress ActiveUsed `93.66 -> 91.07 -> 80.22 -> 75.94 MB` (`-18.9%`), post-stress Total PSS `124.69 -> 120.81 -> 109.06 -> 102.48 MB` (`-17.8%`), `fatal=0 anr=0 native=0 strict=0 systemui=0`, `cacerts=174`, `tls12EnabledByDefault=True`.
+  - **Integrity & disk:** `ORPHAN_EMU=NONE`, stock `system.img` SHA-256 unchanged (`792C3D008F8BDD94718516FC283394BF856F436B6DFBD7174B49D71CFCDE5158`), `..\artifacts\work\` cleaned, `..\artifacts\` = **`5,437.51 MB (5.310 GB)`**, `C:\` free = **`7.62 GB`**.
+
+## 16. Exact Next Atomic Step (M3.5)
+
+1. Pre-existing ROM bug & hardware-mismatch cleanup on `tassve_kk_mod`:
+   - Address remaining 9 repeated boot error loops (`libEGL`, `logwrapper /system/bin/ip`, `ConnectivityService fwmark`, `BluetoothAdapter`, `memtrack`, `SurfaceFlinger`, `SoundPool Effect_Tick.ogg`).
+   - Review `/system/etc/permissions/` (`jazzhand` multitouch, `camera.autofocus`) and idle services (`TelephonyDebugService`, `GeofenceHardwareService`).
+   - Run multi-app stress soak and verify ARMv6 + VFP instruction gate for any native binaries before building the portable Milestone 5 CM11 patch bundle.
+2. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.
