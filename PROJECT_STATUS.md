@@ -1,6 +1,6 @@
 # Project Status — TassVE Modern
 
-Last updated: 2026-12-27 (Milestone 2 COMPLETE — M2.3 live 1 Hz telemetry dashboard, filterable logcat, checkpoints UI & tools)
+Last updated: 2026-12-27 (Milestone 2.4 COMPLETE — Multi-ROM slot system & Android 4.4.4 KitKat API 19 baseline slot)
 
 ## Target Hardware Specifications
 
@@ -21,7 +21,7 @@ Last updated: 2026-12-27 (Milestone 2 COMPLETE — M2.3 live 1 Hz telemetry dash
 
 - **No full source build:** Do not download or compile the 20-30 GB CM9/AOSP source tree.
 - **Total project disk budget:** Strictly `< 2.5 GB`.
-- **Host disk status:** Space freed on `C:\` (**11.79 GB free** after M1.2 setup). Isolated artifacts live in `..\artifacts\` (**1.537 GB / 1,574.17 MB** total, under the 2.5 GB Route A budget).
+- **Host disk status:** Space freed on `C:\` (**9.96 GB free** after M2.4 API 19 + `kk_clean`). Isolated artifacts live in `..\artifacts\` (**3,500.81 MB / 3.419 GB** total — grew past the original single-AVD `2.5 GB` budget due to unmodified API 19 `system.img` `550 MB` + `userdata.img` `200 MB` + `tassve_kk_base.avd\sdcard.img` `512 MB` + ext4 `kk_clean` checkpoint `246 MB`; temp `downloads_m24\` deleted).
 - **Safety boundary:** `..\backups\` is strictly off-limits (irreplaceable stock NAND/EFS dumps including `bml15.img` and Nandroid backups).
 
 ## Milestone Checklist and Pass/Fail Gates
@@ -102,6 +102,14 @@ Last updated: 2026-12-27 (Milestone 2 COMPLETE — M2.3 live 1 Hz telemetry dash
   - **Tools utilities (`ToolsTab`):** Kept QEMU Console Ping, Hardware Keys table, and 1-Click Screenshot; added **Install APK** (`Browse` via PowerShell OpenFileDialog + `adb -s <serial> install -r`) and **Send Text** (escaped ASCII via `adb -s <serial> shell input text`).
   - **Gates passed:** `flutter analyze` (`No issues found!`), `flutter test` (`41/41` passed), `flutter build windows --debug` (succeeded), live E2E (`7` consecutive 1 Hz ticks; CPU reacted `2.0% -> 46.6%` on Menu key; `mem=102.5–102.9/333.6M free:144.4–145.6M cache:85.5–86.5M`; `DF_LIVE` 4/4 mounts; `LOGCAT_LIVE: total=697 threadtime=697 warnPlus=275`; `CHECKPOINT_LIVE: m1_clean (22.28 MB) manifestValid=true protected=true`; `ORPHAN_EMU=NONE`, `LEAKED_ADB=NONE`).
 
+- [x] **M2.4 — Multi-ROM Slot System & Android 4.4.4 KitKat (API 19) Baseline Slot (COMPLETE):**
+  - **Isolated API 19 SDK (`..\artifacts\legacy-sdk\`):** Downloaded & extracted official `sysimg_armv7a-19_r03.zip` (`system.img` `550.00 MB`, `userdata.img` `200.00 MB`, `ramdisk.img`, `kernel-qemu`, `source.properties`) and `android-19_r04.zip` (`android.jar`, `source.properties`); deleted `..\artifacts\downloads_m24\`.
+  - **Constrained KitKat AVD (`tassve_kk_base`):** `240x320` @ `120 dpi`, `hw.cpu.arch=arm`, `ncore=1`, `hw.ramSize=270` (`339,048 kB` floor), `vm.heapSize=48` (runtime `64m`), `disk.dataPartition.size=180M`, dedicated `512M` `sdcard.img`.
+  - **Multi-slot scripts & migration:** Seeded `..\artifacts\avd\slots.json` (ICS + KitKat baseline slots, auto-generated if absent). Added `-AvdName` to `scripts\launch_emu.ps1` and `scripts\checkpoint_avd.ps1`, bumped `capture_baseline.ps1` default boot timeout to `300s`, and migrated `m1_clean` to `..\artifacts\checkpoints\tassve_ics_base\m1_clean\` (SHA256 verified).
+  - **Flutter Workbench ROM Slot System (`emulator-ui/`):** Added `SlotService` (`switchSlot`, `cloneSlot`, `deleteSlot`, atomic `slots.json` write, lock-while-running guard, baseline/active delete protection, AVD disk usage), per-slot `CheckpointService` isolation (`m1_clean` + `kk_clean` protected), compact Phone Stage ROM Slot selector chip (locked with tooltip while running), Dashboard Active Session slot/API badge, and **Slots & Checkpoints** management UI with clone dialog.
+  - **KitKat API 19 parser fix:** Added `/storage/sdcard` fallback alias to `TelemetryParser.parseAndroidDf` (API 19 mounts SD card at `/storage/sdcard` rather than `/mnt/sdcard`).
+  - **Verified gates:** `flutter analyze` (`No issues found!`), `flutter test` (`49/49` passed), `flutter build windows --debug` (succeeded), live KitKat E2E (`COLD_BOOT_S=69.8`, `uid=0(root)`, SDK `19`, Android `4.4.4`, `ro.config.low_ram=true`, VNC `28.41 fps` full pull / `32.31 fps` active drag, `KK_SWIPE_DIFF=89.98%`, `KEY_MENU` `0.15 ms`, `4,002` logcat lines / `1,999` `threadtime`, `240x320` screenshot `18,645 bytes`, `ORPHAN_EMU=NONE`, `kk_clean` `246.00 MB` saved). Full comparison: [docs/baseline_m2_4_kitkat.md](docs/baseline_m2_4_kitkat.md).
+
 ### M3 — Under-the-Hood Optimization (PENDING)
 
 - [ ] **Gate:** Debloat list, LowMemoryKiller/Dalvik tuning, updated CA certificates, static ARMv6 TLS 1.3 local proxy, and `/sd-ext` offloading implemented and tested on emulator.
@@ -119,17 +127,17 @@ Last updated: 2026-12-27 (Milestone 2 COMPLETE — M2.3 live 1 Hz telemetry dash
 
 ## Baseline Metrics Table (Populated in M1.3)
 
-| Metric | Target / Cap | Baseline (M1.3) | Post-M3 | Notes |
-| --- | --- | --- | --- | --- |
-| Cold boot time (`sys.boot_completed=1`) | TBD | `39.2 s` | — | From `launch_emu.ps1` start (+`10 s` settle before metrics) |
-| Total / Usable RAM | ~270 MB (real HW) | `341,560 kB` (`333.55 MB`) | — | Emulator `28.0.25` `340 MB` floor; reserve `70 MB` headroom in M3/M4 |
-| Idle Used / Free RAM | TBD | `146,240 kB` free / `87,308 kB` cached (`129,410 kB` Total PSS) | — | `Buffers: 16 kB`; `free` cmd absent on API 15 |
-| `/system` Used / Free | Fits MTD partition | `161M` used / `614M` free (`775M` total) | — | `yaffs2` ro on `mtdblock0` |
-| `/data` Used / Free | ~180 MB cap | `6M` used / `168M` free (`174M` total) | — | `yaffs2` rw on `mtdblock1` (`disk.dataPartition.size=180M`) |
-| Dalvik Heap Limit (`dalvik.vm.heapsize`) | TBD | `64m` | — | `heapstartsize` / `heapgrowthlimit` unset |
-| Idle CPU Load | TBD | `9%` busy (`User 6%`, `System 3%`, `91%` idle) | — | From `top -n 1`; `/proc/stat` 1s delta at +10s was `67.59%` busy |
-| Emulator Engine / Version | `28.0.25` (QEMU1) | `28.0.25` (`-engine classic -gpu off`) | — | `127.0.0.1:5555` fallback; `fb0` RGB565 `240x640` virtual |
-| Baseline Screenshot Path | N/A | `..\artifacts\m1_baseline.png` | — | `35,029 bytes`, validated `240x320` PNG (ICS lockscreen) |
+| Metric | Target / Cap | ICS Baseline (M1.3) | KitKat Baseline (M2.4) | Post-M3 | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Cold boot time (`sys.boot_completed=1`) | TBD | `39.2 s` | `69.8 s` | — | Post-init cold boot from `launch_emu.ps1` |
+| Total / Usable RAM | ~270 MB (real HW) | `341,560 kB` (`333.55 MB`) | `339,048 kB` (`331.10 MB`) | — | Emulator `28.0.25` `340 MB` floor |
+| Active Used / Free / Cached RAM | TBD | `105.5M` / `142.8M` / `85.3M` | `70.7M` / `151.2M` / `109.2M` | — | KitKat `ro.config.low_ram=true` (`87.1M` used PSS vs ICS `129.4M` total PSS) |
+| `/system` Used / Free | Fits MTD partition | `161M` / `775M` (`yaffs2`) | `261.9M` / `541.9M` (`ext4`) | — | KitKat `system.img` is `550 MB` (`+100.9 MB` used vs ICS) |
+| `/data` Used / Free | ~180 MB cap | `6M` / `174M` (`yaffs2`) | `13.4M` / `177.0M` (`ext4`) | — | Matches `disk.dataPartition.size=180M` |
+| Dalvik Heap Limit (`dalvik.vm.heapsize`) | TBD | `64m` | `64m` (`low_ram=true`) | — | `heapstartsize` / `heapgrowthlimit` unset |
+| Idle CPU Load | TBD | `9%` busy (`top`) | `100%` settling at +10s (`top`) | — | Settles after initial media scan |
+| VNC Full / Active FPS | Smooth UI | `28.79` / `24.24–28.51 fps` | `28.41` / `32.31 fps` | — | RFB `003.008`, `240x320`, `-gpu off` |
+| Baseline Screenshot Path | N/A | `..\artifacts\m1_baseline.png` | `..\artifacts\screenshots\tassve_kk_20261227_043323.png` | — | Both validated `240x320` PNG |
 
 ## Key Technical Decisions Log
 
@@ -145,3 +153,4 @@ Last updated: 2026-12-27 (Milestone 2 COMPLETE — M2.3 live 1 Hz telemetry dash
 | 2026-12-27 | **M2.2 ADB native `framebuffer:` + QEMU1 `BTN_TOUCH` input** | ADB `framebuffer:` returns v1 52-byte RGB565 `240x320` frames at `6.14 fps` (probe) / `4.82–5.49 fps` (Dart client) with no ack byte and no double-buffer tearing, beating `dd` polling cleanly. QEMU1 touch uses `EV_ABS:ABS_X/Y` + `EV_KEY:BTN_TOUCH:1/0` + `EV_SYN:0:0` over serialized TCP `:5554` (`tcpNoDelay`). Screenshots encode directly from live `ui.Image` to PNG in `..\artifacts\screenshots\`. |
 | 2026-12-27 | **M2.2b Headless QEMU1 VNC RFB 3.8 + `-gpu off`** | ADB `framebuffer:` topped out at ~5 FPS (`163 ms` guest transport). Benchmarked headless QEMU1 `-qemu -vnc 127.0.0.1:0` (RFB 3.8, `25.85–28.51 fps` active, `0.70 ms` capture + `0.88 ms` decode, zero stray windows) vs off-screen Win32 capture (4+ stray windows/popups, DPI-scaled `192x256`). Kept `-gpu off` because `swiftshader_indirect` and `host` bypassed `goldfish_fb` (`0.0%` non-black on VNC). |
 | 2026-12-27 | **M2.3 Single persistent Bourne-shell 1 Hz telemetry + no-`-T` logcat** | Android 4.0.3 `/system/bin/sh` silently skipped `[ $i -eq 0 ]` inside the persistent loop; switching to pure Bourne `case` syntax + `read -r line < /proc/stat` + plain `df` delivered all 4 mounts immediately on tick 1 without per-second `adb` forking. API 15 `logcat` lacks `-T`, so `LogcatService` streams `logcat -v threadtime` with a 3,000-line bounded queue and 50 ms UI coalescing. |
+| 2026-12-27 | **M2.4 Multi-ROM slot system + unmodified API 19 KitKat baseline** | Added `slots.json` registry, per-slot checkpoints (`..\artifacts\checkpoints\<avdName>\`), `SlotService` with lock-while-running + clone workflow, and isolated `tassve_kk_base` (`sysimg_armv7a-19_r03.zip`, Android `4.4.4` / API `19`). Kept unmodified `system.img` (`550 MB`), `emulator\`, and `512 MB` `sdcard.img` (`..\artifacts\` = `3.419 GB`). Added `/storage/sdcard` alias to `TelemetryParser.parseAndroidDf` for API 19. |

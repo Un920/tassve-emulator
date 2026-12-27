@@ -84,5 +84,28 @@ Filesystem             Size   Used   Free   Blksize
       expect(parts[3].usedMb, closeTo(24.0 / 1024.0, 0.001));
       expect(TelemetryParser.parseSizeToMb('1.5G'), 1536.0);
     });
+
+    test('parses Android 4.4.4 KitKat df decimals and /storage/sdcard alias', () {
+      const kkDf = '''
+Filesystem               Size     Used     Free   Blksize
+/dev                   165.6M   132.0K   165.4M   4096
+/system                541.9M   261.9M   280.0M   4096
+/data                  177.0M    14.2M   162.8M   4096
+/cache                  65.0M     4.1M    60.9M   4096
+/mnt/media_rw/sdcard   510.0M    22.0K   510.0M   2048
+/storage/sdcard        510.0M    22.0K   510.0M   2048
+''';
+      final parts = TelemetryParser.parseAndroidDf(kkDf);
+      expect(parts.map((p) => p.mount).toList(), <String>[
+        '/system',
+        '/data',
+        '/cache',
+        '/storage/sdcard',
+      ]);
+      expect(parts[0].totalMb, closeTo(541.9, 0.01));
+      expect(parts[0].usedMb, closeTo(261.9, 0.01));
+      expect(parts[1].totalMb, closeTo(177.0, 0.01));
+      expect(parts[3].totalMb, closeTo(510.0, 0.01));
+    });
   });
 }

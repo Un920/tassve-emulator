@@ -130,6 +130,11 @@ class TelemetryParser {
     '/mnt/sdcard',
   ];
 
+  static const List<String> _sdcardAliasMounts = <String>[
+    '/mnt/sdcard',
+    '/storage/sdcard',
+  ];
+
   static final RegExp _ws = RegExp(r'\s+');
   static final RegExp _memLine = RegExp(r'^([A-Za-z0-9_()]+):\s+(\d+)\s*kB', caseSensitive: false);
   static final RegExp _sizeToken = RegExp(r'^(\d+(?:\.\d+)?)([BKMGT]?)$', caseSensitive: false);
@@ -253,13 +258,16 @@ class TelemetryParser {
     }
   }
 
-  /// Parses Android 4.0.3 Toolbox `df` output (`Filesystem Size Used Free Blksize`).
+  /// Parses Android 4.0.3 / 4.4 Toolbox `df` output (`Filesystem Size Used Free Blksize`).
   static List<StoragePartitionInfo> parseAndroidDf(
     String text, {
     List<String> targetMounts = defaultTargetMounts,
   }) {
     final byMount = <String, StoragePartitionInfo>{};
-    final targets = targetMounts.toSet();
+    final targets = <String>{
+      ...targetMounts,
+      if (targetMounts.contains('/mnt/sdcard')) ..._sdcardAliasMounts,
+    };
 
     for (final raw in text.split('\n')) {
       final line = raw.trim();
@@ -286,7 +294,8 @@ class TelemetryParser {
 
     final result = <StoragePartitionInfo>[];
     for (final mount in targetMounts) {
-      final info = byMount[mount];
+      final info = byMount[mount] ??
+          (mount == '/mnt/sdcard' ? byMount['/storage/sdcard'] : null);
       if (info != null) {
         result.add(info);
       }

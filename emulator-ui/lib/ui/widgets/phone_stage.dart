@@ -11,6 +11,7 @@ import '../../services/emulator_process_service.dart';
 import '../../services/qemu_console_client.dart';
 import '../../services/screen_stream_service.dart';
 import '../../services/screenshot_service.dart';
+import '../../services/slot_service.dart';
 
 /// Viewport scaling modes for the 240×320 LDPI display.
 enum ViewportScaleMode {
@@ -291,10 +292,15 @@ class _PhoneStageState extends State<PhoneStage>
 
   @override
   Widget build(BuildContext context) {
+    final merged = Listenable.merge(<Listenable>[
+      widget.emulatorService,
+      widget.emulatorService.slotService,
+    ]);
     return ListenableBuilder(
-      listenable: widget.emulatorService,
+      listenable: merged,
       builder: (context, _) {
         final service = widget.emulatorService;
+        final slotService = service.slotService;
         final state = service.state;
         final theme = Theme.of(context);
         final scheme = theme.colorScheme;
@@ -347,6 +353,19 @@ class _PhoneStageState extends State<PhoneStage>
                     filterMode: _filterMode,
                     screenStream: service.screenStream,
                     capturingScreenshot: _capturingScreenshot,
+                    slotService: slotService,
+                    onSlotSelected: (slotId) async {
+                      final res = await slotService.switchSlot(slotId);
+                      if (!mounted || res.ok) return;
+                      ScaffoldMessenger.of(this.context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            behavior: SnackBarBehavior.floating,
+                            content: Text(res.message),
+                          ),
+                        );
+                    },
                     onStart: () => unawaited(service.start()),
                     onStop: () => unawaited(service.stop()),
                     onRestart: () => unawaited(service.restart()),
@@ -689,6 +708,8 @@ class _TopControlBar extends StatelessWidget {
     required this.filterMode,
     required this.screenStream,
     required this.capturingScreenshot,
+    required this.slotService,
+    required this.onSlotSelected,
     required this.onStart,
     required this.onStop,
     required this.onRestart,
@@ -707,6 +728,8 @@ class _TopControlBar extends StatelessWidget {
   final ViewportFilterMode filterMode;
   final ScreenStreamSource screenStream;
   final bool capturingScreenshot;
+  final SlotService slotService;
+  final Future<void> Function(String slotId) onSlotSelected;
   final VoidCallback onStart;
   final VoidCallback onStop;
   final VoidCallback onRestart;
@@ -820,6 +843,11 @@ class _TopControlBar extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          _RomSlotChip(
+            slotService: slotService,
+            isLocked: state != EmulatorState.stopped,
+            onSlotSelected: onSlotSelected,
           ),
           // DPR-aware integer scale toggle (1x / 2x / 3x / Fit)
           SegmentedButton<ViewportScaleMode>(
@@ -1198,11 +1226,139 @@ class _ViewportPlaceholder extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+                const SizedBox(height: 2),
+                Text(
+                  service.slotService.activeSlot.androidApiBadge,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontFamily: 'Consolas',
+                    fontSize: 10,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _RomSlotChip extends StatelessWidget {
+  const _RomSlotChip({
+    required this.slotService,
+    required this.isLocked,
+    required this.onSlotSelected,
+  });
+
+  final SlotService slotService;
+  final bool isLocked;
+  final Future<void> Function(String slotId) onSlotSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final active = slotService.activeSlot;
+
+    final chipBody = AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: isLocked
+            ? scheme.surfaceContainerHighest.withValues(alpha: 0.5)
+            : scheme.primary.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: isLocked
+              ? scheme.outlineVariant.withValues(alpha: 0.45)
+              : scheme.primary.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isLocked ? Icons.lock_outline : Icons.layers_outlined,
+            size: 13.5,
+            color: isLocked ? scheme.onSurfaceVariant : scheme.primary,
+          ),
+          const SizedBox(width: 4),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            child: Text(
+              active.shortBadge,
+              key: ValueKey<String>(active.id),
+              style: TextStyle(
+                color: isLocked ? scheme.onSurfaceVariant : scheme.primary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (!isLocked) ...[
+            const SizedBox(width: 2),
+            Icon(
+              Icons.arrow_drop_down,
+              size: 15,
+              color: scheme.primary,
+            ),
+          ],
+        ],
+      ),
+    );
+
+    if (isLocked) {
+      return Tooltip(
+        message: 'Stop emulator to switch ROM slots',
+        child: chipBody,
+      );
+    }
+
+    return PopupMenuButton<String>(
+      tooltip: 'Switch ROM slot (${active.name})',
+      onSelected: (slotId) => unawaited(onSlotSelected(slotId)),
+      itemBuilder: (context) {
+        return slotService.slots.map((slot) {
+          final isCurrent = slot.id == active.id;
+          return PopupMenuItem<String>(
+            value: slot.id,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  isCurrent ? Icons.check_circle : Icons.radio_button_unchecked,
+                  size: 16,
+                  color: isCurrent ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      slot.name,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '${slot.androidApiBadge} • ${slot.targetRom}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 10.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }).toList();
+      },
+      child: chipBody,
     );
   }
 }

@@ -4,9 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../services/checkpoint_service.dart';
 import '../../services/emulator_process_service.dart';
+import '../../services/slot_service.dart';
 
-/// Tab 3: Offline SHA256-verified AVD checkpoint manager wired to
-/// `scripts\checkpoint_avd.ps1`.
+/// Tab 3: Multi-ROM slot switcher/cloner plus offline SHA256-verified AVD
+/// checkpoint manager scoped strictly to the active slot.
 class CheckpointsTab extends StatefulWidget {
   const CheckpointsTab({
     super.key,
@@ -23,6 +24,7 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
   @override
   void initState() {
     super.initState();
+    unawaited(widget.emulatorService.slotService.refreshDiskUsage());
     unawaited(widget.emulatorService.checkpointService.refresh());
   }
 
@@ -35,8 +37,165 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
     }
   }
 
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(message),
+        ),
+      );
+  }
+
+  Future<void> _handleSwitchSlot(RomSlot slot) async {
+    final res = await widget.emulatorService.slotService.switchSlot(slot.id);
+    _showSnack(res.message);
+  }
+
+  Future<void> _showCloneDialog(RomSlot source) async {
+    final nameController = TextEditingController(text: '${source.name} Clone');
+    final idController = TextEditingController(
+      text: SlotIdValidator.sanitizeId('${source.avdName}_mod1'),
+    );
+    var idEditedManually = false;
+    String? idError = SlotIdValidator.validateId(idController.text);
+    String? nameError;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: Text('Clone "${source.name}"'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Copies ${source.avdName}.ini and ${source.avdName}.avd\\ '
+                    '(excluding lock files) into a new independent ROM slot.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: nameController,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: 'New slot display name',
+                      hintText: 'e.g. CM9 Modded v1',
+                      errorText: nameError,
+                      border: const OutlineInputBorder(),
+                    ),
+                    onChanged: (v) {
+                      setDialogState(() {
+                        nameError =
+                            v.trim().isEmpty ? 'Name cannot be empty.' : null;
+                        if (!idEditedManually) {
+                          idController.text = SlotIdValidator.sanitizeId(v);
+                          idError =
+                              SlotIdValidator.validateId(idController.text);
+                        }
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: idController,
+                    decoration: InputDecoration(
+                      labelText: 'Safe AVD / slot ID',
+                      hintText: 'e.g. tassve_ics_mod1',
+                      errorText: idError,
+                      border: const OutlineInputBorder(),
+                    ),
+                    onChanged: (v) {
+                      idEditedManually = true;
+                      setDialogState(() {
+                        idError = SlotIdValidator.validateId(v);
+                      });
+                    },
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    final nErr = nameController.text.trim().isEmpty
+                        ? 'Name cannot be empty.'
+                        : null;
+                    final iErr = SlotIdValidator.validateId(idController.text);
+                    if (nErr != null || iErr != null) {
+                      setDialogState(() {
+                        nameError = nErr;
+                        idError = iErr;
+                      });
+                      return;
+                    }
+                    Navigator.of(dialogContext).pop(true);
+                  },
+                  child: const Text('Clone Slot'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    final newName = nameController.text.trim();
+    final newId = idController.text.trim();
+    nameController.dispose();
+    idController.dispose();
+
+    if (confirmed != true || !mounted) return;
+    final res = await widget.emulatorService.slotService.cloneSlot(
+      sourceId: source.id,
+      newId: newId,
+      newName: newName,
+    );
+    _showSnack(res.message);
+  }
+
+  Future<void> _confirmDeleteSlot(RomSlot slot) async {
+    final sizeLabel = SlotService.formatSizeMb(
+      widget.emulatorService.slotService.slotDiskBytes[slot.id],
+    );
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Delete slot "${slot.name}"?'),
+        content: Text(
+          'This permanently deletes ${slot.avdName}.ini and '
+          '${slot.avdName}.avd\\ ($sizeLabel) from ..\\artifacts\\avd\\.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final res = await widget.emulatorService.slotService.deleteSlot(slot.id);
+    _showSnack(res.message);
+  }
+
   Future<void> _showSaveDialog() async {
     final controller = TextEditingController();
+    final activeSlot = widget.emulatorService.slotService.activeSlot;
     final isRunning = widget.emulatorService.state == EmulatorState.running ||
         widget.emulatorService.state == EmulatorState.booting ||
         widget.emulatorService.state == EmulatorState.starting;
@@ -49,7 +208,7 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
-              title: const Text('Save Checkpoint'),
+              title: Text('Save Checkpoint (${activeSlot.shortBadge})'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -126,19 +285,9 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
       force: overwrite,
       stopEmulatorIfNeeded: isRunning ? _stopIfRunning : null,
     );
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text(
-            res.ok
-                ? 'Saved checkpoint "$name"'
-                : 'Save failed: ${res.errorMessage}',
-          ),
-        ),
-      );
+    _showSnack(
+      res.ok ? 'Saved checkpoint "$name"' : 'Save failed: ${res.errorMessage}',
+    );
   }
 
   Future<void> _showRestoreDialog(CheckpointInfo info) async {
@@ -204,32 +353,25 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
       info.name,
       stopEmulatorIfNeeded: isRunning ? _stopIfRunning : null,
     );
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text(
-            res.ok
-                ? 'Restored checkpoint "${info.name}"'
-                : 'Restore failed: ${res.errorMessage}',
-          ),
-        ),
-      );
+    _showSnack(
+      res.ok
+          ? 'Restored checkpoint "${info.name}"'
+          : 'Restore failed: ${res.errorMessage}',
+    );
     if (res.ok && rebootAfter) {
       unawaited(widget.emulatorService.start());
     }
   }
 
   Future<void> _confirmDelete(CheckpointInfo info) async {
+    final activeAvd = widget.emulatorService.checkpointService.activeAvdName;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Delete "${info.name}"?'),
         content: Text(
           'This permanently deletes ${info.sizeLabel} from '
-          '..\\artifacts\\checkpoints\\${info.name}.',
+          '..\\artifacts\\checkpoints\\$activeAvd\\${info.name}.',
         ),
         actions: [
           TextButton(
@@ -246,19 +388,11 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
     if (confirmed != true || !mounted) return;
     final res =
         await widget.emulatorService.checkpointService.deleteCheckpoint(info.name);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text(
-            res.ok
-                ? 'Deleted checkpoint "${info.name}"'
-                : 'Delete failed: ${res.errorMessage}',
-          ),
-        ),
-      );
+    _showSnack(
+      res.ok
+          ? 'Deleted checkpoint "${info.name}"'
+          : 'Delete failed: ${res.errorMessage}',
+    );
   }
 
   String _formatDate(DateTime dt) {
@@ -275,12 +409,23 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final cpService = widget.emulatorService.checkpointService;
+    final emuService = widget.emulatorService;
+    final slotService = emuService.slotService;
+    final cpService = emuService.checkpointService;
+    final merged = Listenable.merge(<Listenable>[
+      emuService,
+      slotService,
+      cpService,
+    ]);
 
     return ListenableBuilder(
-      listenable: cpService,
+      listenable: merged,
       builder: (context, _) {
+        final isStopped = emuService.state == EmulatorState.stopped;
+        final activeSlot = slotService.activeSlot;
+        final slots = slotService.slots;
         final items = cpService.checkpoints;
+
         return SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -294,15 +439,15 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Checkpoints',
+                          'Slots & Checkpoints',
                           style: theme.textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Offline SHA256-verified AVD disk checkpoints '
-                          '(QEMU1 live snapshots are unsupported).',
+                          'Switch or clone isolated ROM slots and manage '
+                          'per-slot SHA256 disk checkpoints.',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall?.copyWith(
@@ -314,10 +459,13 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
                   ),
                   const SizedBox(width: 8),
                   IconButton.outlined(
-                    tooltip: 'Refresh checkpoints',
-                    onPressed: cpService.isBusy
+                    tooltip: 'Refresh slots & checkpoints',
+                    onPressed: cpService.isBusy || slotService.isBusy
                         ? null
-                        : () => unawaited(cpService.refresh()),
+                        : () {
+                            unawaited(slotService.refreshDiskUsage());
+                            unawaited(cpService.refresh());
+                          },
                     icon: const Icon(Icons.refresh, size: 18),
                   ),
                   const SizedBox(width: 6),
@@ -329,6 +477,154 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
                 ],
               ),
               const SizedBox(height: 14),
+              // ROM Slots Section
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: scheme.primary.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(
+                                color: scheme.primary.withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.layers_outlined,
+                              size: 16,
+                              color: scheme.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'ROM Slots',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const Spacer(),
+                          if (!isStopped)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF59E0B)
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: const Color(0xFFF59E0B)
+                                      .withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.lock_outline,
+                                    size: 12,
+                                    color: Color(0xFFF59E0B),
+                                  ),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Stop emulator to switch',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFFF59E0B),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (slotService.isBusy &&
+                          slotService.operationSummary != null) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                slotService.operationSummary!,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontFamily: 'Consolas',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      for (var i = 0; i < slots.length; i++) ...[
+                        if (i > 0)
+                          Divider(
+                            height: 16,
+                            color: scheme.outlineVariant.withValues(alpha: 0.35),
+                          ),
+                        _RomSlotRow(
+                          slot: slots[i],
+                          isActive: slots[i].id == activeSlot.id,
+                          isStopped: isStopped,
+                          isBusy: slotService.isBusy,
+                          diskSizeLabel: SlotService.formatSizeMb(
+                            slotService.slotDiskBytes[slots[i].id],
+                          ),
+                          onSwitch: () => unawaited(_handleSwitchSlot(slots[i])),
+                          onClone: () => unawaited(_showCloneDialog(slots[i])),
+                          onDelete: () =>
+                              unawaited(_confirmDeleteSlot(slots[i])),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Text(
+                    'Checkpoints',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      activeSlot.avdName,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontFamily: 'Consolas',
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
               if (cpService.isBusy && cpService.operationSummary != null) ...[
                 Card(
                   child: Padding(
@@ -360,7 +656,7 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
                   child: Padding(
                     padding: const EdgeInsets.all(20),
                     child: Text(
-                      'No checkpoints found in ${widget.emulatorService.paths.checkpointsDir}.',
+                      'No checkpoints found in ${cpService.activeCheckpointsDir}.',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -520,6 +816,160 @@ class _CheckpointsTabState extends State<CheckpointsTab> {
           ),
         );
       },
+    );
+  }
+}
+
+class _RomSlotRow extends StatelessWidget {
+  const _RomSlotRow({
+    required this.slot,
+    required this.isActive,
+    required this.isStopped,
+    required this.isBusy,
+    required this.diskSizeLabel,
+    required this.onSwitch,
+    required this.onClone,
+    required this.onDelete,
+  });
+
+  final RomSlot slot;
+  final bool isActive;
+  final bool isStopped;
+  final bool isBusy;
+  final String diskSizeLabel;
+  final VoidCallback onSwitch;
+  final VoidCallback onClone;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final canSwitch = isStopped && !isBusy && !isActive;
+    final canClone = isStopped && !isBusy;
+    final canDelete = isStopped && !isBusy && !slot.isBaseline && !isActive;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    slot.name,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (isActive)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: const Color(0xFF10B981).withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: const Text(
+                        'Active',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF10B981),
+                        ),
+                      ),
+                    ),
+                  if (slot.isBaseline)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        'Baseline',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 10.5,
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Text(
+              diskSizeLabel,
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontFamily: 'Consolas',
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 3),
+        Text(
+          '${slot.androidApiBadge} • ${slot.targetRom} • ${slot.avdName}',
+          style: theme.textTheme.bodySmall?.copyWith(
+            fontFamily: 'Consolas',
+            fontSize: 11.5,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          alignment: WrapAlignment.end,
+          children: [
+            Tooltip(
+              message: !isStopped
+                  ? 'Stop emulator to switch ROM slots'
+                  : (isActive ? 'Currently active slot' : 'Switch to ${slot.name}'),
+              child: FilledButton.tonalIcon(
+                onPressed: canSwitch ? onSwitch : null,
+                icon: Icon(
+                  isActive ? Icons.check : Icons.swap_horiz,
+                  size: 16,
+                ),
+                label: Text(isActive ? 'Active' : 'Switch'),
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: canClone ? onClone : null,
+              icon: const Icon(Icons.content_copy, size: 15),
+              label: const Text('Clone'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: canDelete ? onDelete : null,
+              icon: const Icon(Icons.delete_outline, size: 16),
+              label: const Text('Delete'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

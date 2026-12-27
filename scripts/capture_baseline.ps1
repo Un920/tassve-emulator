@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [int]$Port = 5554,
-    [int]$BootTimeoutSeconds = 240,
+    [int]$BootTimeoutSeconds = 300,
     [int]$SettleSeconds = 10,
     [string]$OutDir = ''
 )

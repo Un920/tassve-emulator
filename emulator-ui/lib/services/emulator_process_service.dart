@@ -9,6 +9,7 @@ import 'logcat_service.dart';
 import 'qemu_console_client.dart';
 import 'screen_stream_service.dart';
 import 'screenshot_service.dart';
+import 'slot_service.dart';
 import 'telemetry_service.dart';
 import 'vnc_screen_stream_client.dart';
 import 'workspace_path_resolver.dart';
@@ -79,6 +80,7 @@ class EmulatorProcessService extends ChangeNotifier {
     TelemetryService? telemetryService,
     LogcatService? logcatService,
     CheckpointService? checkpointService,
+    SlotService? slotService,
   })  : _activeSerial = '127.0.0.1:${consolePort + 1}',
         consoleClient = consoleClient ?? QemuConsoleClient(port: consolePort),
         screenStream = screenStream ??
@@ -90,7 +92,20 @@ class EmulatorProcessService extends ChangeNotifier {
         logcatService = logcatService ??
             LogcatService(adbExecutablePath: paths.adbExecutablePath),
         checkpointService =
-            checkpointService ?? CheckpointService(paths: paths);
+            checkpointService ?? CheckpointService(paths: paths) {
+    this.slotService = slotService ??
+        SlotService(
+          avdDir: paths.avdDir,
+          slotsRegistryPath: paths.slotsRegistryPath,
+          isEmulatorStopped: () => _state == EmulatorState.stopped,
+          onActiveSlotChanged: _handleActiveSlotChanged,
+        );
+    this.slotService.loadSync();
+    final activeAvd = this.slotService.activeSlot.avdName;
+    _statusDetail = 'Ready to boot $activeAvd';
+    unawaited(this.checkpointService.setActiveAvd(activeAvd));
+    unawaited(this.slotService.refreshDiskUsage());
+  }
 
   final WorkspacePaths paths;
   final int consolePort;
@@ -99,6 +114,7 @@ class EmulatorProcessService extends ChangeNotifier {
   final TelemetryService telemetryService;
   final LogcatService logcatService;
   final CheckpointService checkpointService;
+  late final SlotService slotService;
 
   EmulatorState _state = EmulatorState.stopped;
   String _activeSerial;
@@ -172,13 +188,23 @@ class EmulatorProcessService extends ChangeNotifier {
     _notify();
   }
 
+  void _handleActiveSlotChanged(RomSlot slot) {
+    _statusDetail = 'Ready to boot ${slot.avdName}';
+    _lastBootDuration = null;
+    _lastError = null;
+    _recordEvent('Active slot changed to ${slot.name} (API ${slot.apiLevel})');
+    unawaited(checkpointService.setActiveAvd(slot.avdName));
+    _notify();
+  }
+
   /// Checks whether the isolated emulator is already running on startup.
   Future<void> syncInitialStatus() async {
+    final activeAvd = slotService.activeSlot.avdName;
     try {
       final response = await consoleClient.avdStatus();
       _isConsoleReachable = response.ok;
       if (!response.ok) {
-        _setState(EmulatorState.stopped, detail: 'Ready to boot tassve_ics_base');
+        _setState(EmulatorState.stopped, detail: 'Ready to boot $activeAvd');
         return;
       }
       final serial = await _resolveAdbSerial();
@@ -196,7 +222,7 @@ class EmulatorProcessService extends ChangeNotifier {
       _startHealthMonitor();
     } catch (_) {
       _isConsoleReachable = false;
-      _setState(EmulatorState.stopped, detail: 'Ready to boot tassve_ics_base');
+      _setState(EmulatorState.stopped, detail: 'Ready to boot $activeAvd');
     }
   }
 
@@ -209,19 +235,21 @@ class EmulatorProcessService extends ChangeNotifier {
       return;
     }
 
+    final activeSlot = slotService.activeSlot;
+    final activeAvd = activeSlot.avdName;
     final gen = ++_operationGeneration;
     _stopHealthMonitor();
     final bootStopwatch = Stopwatch()..start();
     _setState(
       EmulatorState.starting,
-      detail: 'Invoking scripts\\launch_emu.ps1...',
+      detail: 'Invoking scripts\\launch_emu.ps1 ($activeAvd)...',
     );
-    _recordEvent('Launching tassve_ics_base on port $consolePort');
+    _recordEvent('Launching $activeAvd on port $consolePort');
 
     try {
       final launchResult = await _runPowerShellScript(
         paths.launchScriptPath,
-        args: <String>['-Port', '$consolePort'],
+        args: <String>['-Port', '$consolePort', '-AvdName', activeAvd],
         timeout: const Duration(seconds: 30),
       );
       if (gen != _operationGeneration) {
@@ -243,7 +271,7 @@ class EmulatorProcessService extends ChangeNotifier {
         detail: 'Waiting for QEMU console ($consolePort) & ADB...',
       );
 
-      final deadline = DateTime.now().add(const Duration(seconds: 180));
+      final deadline = DateTime.now().add(const Duration(seconds: 300));
       while (DateTime.now().isBefore(deadline)) {
         if (gen != _operationGeneration) {
           return;
@@ -291,11 +319,11 @@ class EmulatorProcessService extends ChangeNotifier {
       if (gen != _operationGeneration) {
         return;
       }
-      _recordEvent('Boot timed out after 180s');
+      _recordEvent('Boot timed out after 300s');
       _setState(
         EmulatorState.error,
         detail: 'Boot timed out',
-        error: 'Emulator did not report sys.boot_completed=1 within 180s.',
+        error: 'Emulator did not report sys.boot_completed=1 within 300s.',
       );
     } catch (error) {
       if (gen != _operationGeneration) {
@@ -765,6 +793,7 @@ class EmulatorProcessService extends ChangeNotifier {
     telemetryService.dispose();
     logcatService.dispose();
     checkpointService.dispose();
+    slotService.dispose();
     unawaited(consoleClient.dispose());
     super.dispose();
   }

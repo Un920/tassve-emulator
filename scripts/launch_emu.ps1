@@ -2,20 +2,56 @@
 param(
     [switch]$Gui,
     [switch]$WipeData,
-    [int]$Port = 5554
+    [int]$Port = 5554,
+    [string]$AvdName = 'tassve_ics_base'
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($AvdName -notmatch '^[A-Za-z0-9._-]+$') {
+    throw "Invalid AVD name '$AvdName'. Use only letters, digits, '.', '_', or '-'."
+}
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $ArtifactsDir = Join-Path (Split-Path -Parent $RepoRoot) 'artifacts'
 $SdkRoot = Join-Path $ArtifactsDir 'legacy-sdk'
 $AvdHome = Join-Path $ArtifactsDir 'avd'
+$SlotsFile = Join-Path $AvdHome 'slots.json'
 $EmulatorExe = Join-Path $SdkRoot 'emulator\emulator.exe'
 $AdbExe = Join-Path $SdkRoot 'platform-tools\adb.exe'
 $LogFile = Join-Path $ArtifactsDir 'emu_boot.log'
-$AvdName = 'tassve_ics_base'
 $Serial = "emulator-$Port"
+
+if ((Test-Path $AvdHome) -and -not (Test-Path $SlotsFile)) {
+    $seedJson = @'
+{
+  "activeSlotId": "tassve_ics_base",
+  "slots": [
+    {
+      "id": "tassve_ics_base",
+      "name": "ICS 4.0.3 (Baseline)",
+      "avdName": "tassve_ics_base",
+      "apiLevel": 15,
+      "androidVersion": "4.0.3",
+      "targetRom": "CM9 Beta 5.1 MTD",
+      "description": "Unmodified Android 4.0.3 (API 15) goldfish baseline constrained to GT-S5570I hardware.",
+      "isBaseline": true
+    },
+    {
+      "id": "tassve_kk_base",
+      "name": "KitKat 4.4.2 (Baseline)",
+      "avdName": "tassve_kk_base",
+      "apiLevel": 19,
+      "androidVersion": "4.4.2",
+      "targetRom": "CM11 Final MTD",
+      "description": "Unmodified Android 4.4.2 (API 19) goldfish baseline constrained to GT-S5570I hardware.",
+      "isBaseline": true
+    }
+  ]
+}
+'@
+    [System.IO.File]::WriteAllText($SlotsFile, $seedJson + "`n", (New-Object System.Text.UTF8Encoding $false))
+}
 
 if (-not (Test-Path $EmulatorExe)) {
     throw "Emulator binary not found: $EmulatorExe"

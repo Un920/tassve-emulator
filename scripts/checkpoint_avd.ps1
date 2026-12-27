@@ -6,18 +6,57 @@ param(
 
     [string]$Name = 'm1_clean',
 
+    [string]$AvdName = 'tassve_ics_base',
+
     [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
 
+if ($AvdName -notmatch '^[A-Za-z0-9._-]+$') {
+    throw "Invalid AVD name '$AvdName'. Use only letters, digits, '.', '_', or '-'."
+}
+
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $ArtifactsDir = Join-Path (Split-Path -Parent $RepoRoot) 'artifacts'
 $SdkRoot = Join-Path $ArtifactsDir 'legacy-sdk'
 $EmuDir = Join-Path $SdkRoot 'emulator'
-$AvdDir = Join-Path $ArtifactsDir 'avd\tassve_ics_base.avd'
-$CheckpointsRoot = Join-Path $ArtifactsDir 'checkpoints'
+$AvdHome = Join-Path $ArtifactsDir 'avd'
+$SlotsFile = Join-Path $AvdHome 'slots.json'
+$AvdDir = Join-Path $AvdHome "$AvdName.avd"
+$CheckpointsRoot = Join-Path $ArtifactsDir "checkpoints\$AvdName"
 $TrackedFiles = @('userdata-qemu.img', 'cache.img')
+
+if ((Test-Path $AvdHome) -and -not (Test-Path $SlotsFile)) {
+    $seedJson = @'
+{
+  "activeSlotId": "tassve_ics_base",
+  "slots": [
+    {
+      "id": "tassve_ics_base",
+      "name": "ICS 4.0.3 (Baseline)",
+      "avdName": "tassve_ics_base",
+      "apiLevel": 15,
+      "androidVersion": "4.0.3",
+      "targetRom": "CM9 Beta 5.1 MTD",
+      "description": "Unmodified Android 4.0.3 (API 15) goldfish baseline constrained to GT-S5570I hardware.",
+      "isBaseline": true
+    },
+    {
+      "id": "tassve_kk_base",
+      "name": "KitKat 4.4.2 (Baseline)",
+      "avdName": "tassve_kk_base",
+      "apiLevel": 19,
+      "androidVersion": "4.4.2",
+      "targetRom": "CM11 Final MTD",
+      "description": "Unmodified Android 4.4.2 (API 19) goldfish baseline constrained to GT-S5570I hardware.",
+      "isBaseline": true
+    }
+  ]
+}
+'@
+    [System.IO.File]::WriteAllText($SlotsFile, $seedJson + "`n", (New-Object System.Text.UTF8Encoding $false))
+}
 
 function Assert-EmulatorStopped {
     $running = @(Get-CimInstance Win32_Process | Where-Object {
@@ -87,7 +126,7 @@ switch ($Action) {
 
         $meta = [pscustomobject]@{
             name        = $Name
-            avd         = 'tassve_ics_base'
+            avd         = $AvdName
             created_utc = (Get-Date).ToUniversalTime().ToString('o')
             files       = $entries
         }

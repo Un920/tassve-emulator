@@ -10,8 +10,11 @@ class CheckpointValidator {
   const CheckpointValidator._();
 
   static const String protectedName = 'm1_clean';
+  static const Set<String> protectedNames = <String>{'m1_clean', 'kk_clean'};
   static final RegExp validNamePattern = RegExp(r'^[A-Za-z0-9._-]+$');
   static final RegExp _sha256Pattern = RegExp(r'^[A-Fa-f0-9]{64}$');
+
+  static bool isProtectedName(String name) => protectedNames.contains(name);
 
   static bool isValidSha256(String value) => _sha256Pattern.hasMatch(value);
 
@@ -87,9 +90,13 @@ class CheckpointOpResult {
 
 /// Manages offline SHA256-verified AVD checkpoints via `scripts\checkpoint_avd.ps1`.
 class CheckpointService extends ChangeNotifier {
-  CheckpointService({required this.paths});
+  CheckpointService({
+    required this.paths,
+    this._activeAvdName = 'tassve_ics_base',
+  });
 
   final WorkspacePaths paths;
+  String _activeAvdName;
 
   List<CheckpointInfo> _checkpoints = const <CheckpointInfo>[];
   bool _isBusy = false;
@@ -97,11 +104,33 @@ class CheckpointService extends ChangeNotifier {
   final List<String> _operationLog = <String>[];
   bool _disposed = false;
 
+  /// Returns the isolated checkpoints directory for a given AVD name.
+  static String checkpointsDirForAvd(String checkpointsRoot, String avdName) {
+    final sep = Platform.pathSeparator;
+    var root = checkpointsRoot;
+    while (root.length > 1 && (root.endsWith('/') || root.endsWith('\\'))) {
+      root = root.substring(0, root.length - 1);
+    }
+    return '$root$sep$avdName';
+  }
+
+  String get activeAvdName => _activeAvdName;
+  String get activeCheckpointsDir =>
+      checkpointsDirForAvd(paths.checkpointsDir, _activeAvdName);
+
   List<CheckpointInfo> get checkpoints =>
       List<CheckpointInfo>.unmodifiable(_checkpoints);
   bool get isBusy => _isBusy;
   String? get operationSummary => _operationSummary;
   List<String> get operationLog => List<String>.unmodifiable(_operationLog);
+
+  /// Updates the active AVD scope and immediately refreshes checkpoints.
+  Future<void> setActiveAvd(String avdName) async {
+    final clean = avdName.trim();
+    if (clean.isEmpty) return;
+    _activeAvdName = clean;
+    await refresh();
+  }
 
   void _notify() {
     if (!_disposed) {
@@ -119,7 +148,7 @@ class CheckpointService extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
-    final root = Directory(paths.checkpointsDir);
+    final root = Directory(activeCheckpointsDir);
     if (!await root.exists()) {
       _checkpoints = const <CheckpointInfo>[];
       _notify();
@@ -204,7 +233,7 @@ class CheckpointService extends ChangeNotifier {
           hasManifest: hasManifest,
           manifestValid: manifestValid,
           trackedFileCount: trackedFileCount,
-          isProtected: name == CheckpointValidator.protectedName,
+          isProtected: CheckpointValidator.isProtectedName(name),
         ),
       );
     }
@@ -249,6 +278,8 @@ class CheckpointService extends ChangeNotifier {
         paths.checkpointScriptPath,
         '-Action',
         'save',
+        '-AvdName',
+        _activeAvdName,
         '-Name',
         name,
         if (force) '-Force',
@@ -321,6 +352,8 @@ class CheckpointService extends ChangeNotifier {
           paths.checkpointScriptPath,
           '-Action',
           'restore',
+          '-AvdName',
+          _activeAvdName,
           '-Name',
           name,
         ],
@@ -368,11 +401,11 @@ class CheckpointService extends ChangeNotifier {
     if (err != null) {
       return CheckpointOpResult(ok: false, output: '', errorMessage: err);
     }
-    if (name == CheckpointValidator.protectedName && !allowProtected) {
-      return const CheckpointOpResult(
+    if (CheckpointValidator.isProtectedName(name) && !allowProtected) {
+      return CheckpointOpResult(
         ok: false,
         output: '',
-        errorMessage: 'Baseline checkpoint "m1_clean" is protected.',
+        errorMessage: 'Baseline checkpoint "$name" is protected.',
       );
     }
 
@@ -381,11 +414,11 @@ class CheckpointService extends ChangeNotifier {
     _notify();
 
     try {
-      final rootDir = Directory(paths.checkpointsDir).absolute;
+      final rootDir = Directory(activeCheckpointsDir).absolute;
       final targetDir =
           Directory('${rootDir.path}${Platform.pathSeparator}$name').absolute;
 
-      // Ensure target is strictly a direct child of checkpointsDir.
+      // Ensure target is strictly a direct child of activeCheckpointsDir.
       if (targetDir.parent.path != rootDir.path) {
         return const CheckpointOpResult(
           ok: false,

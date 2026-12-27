@@ -159,8 +159,29 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
 - **Verified gates:** `flutter analyze` (0 issues), `flutter test` (`41/41` passed), `flutter build windows --debug` (succeeded), live E2E (`7` 1 Hz ticks, CPU `2.0% -> 46.6%` on Menu key, 4/4 `df` mounts, `697/697` parsed `threadtime` logcat lines, `m1_clean` `22.28 MB` SHA256 manifest valid, `ORPHAN_EMU=NONE`, `LEAKED_ADB=NONE`).
 - **UI Sharpness & Label Polish:** `PhoneStage` supports DPR-aware integer physical-pixel scaling (`1x / 2x / 3x / Fit`, border outside exact viewport pixels) and `Sharp / Smooth` filter toggle (`Sharp` default: `FilterQuality.none` + `isAntiAlias: false`). `DashboardTab` spec chips, breakdown pills (RAM row now `Free / Cache / Active`, removing duplicate `Rsv`), reserve note, and `Active Session` values use `FittedBox(fit: BoxFit.scaleDown)` with zero ellipsis clipping at `1280x720` and `1120x630`.
 
-## 10. Exact Next Atomic Step (M3.1)
+## 10. Completed in M2.4 (Multi-ROM Slot System & Android 4.4.4 KitKat API 19 Baseline)
 
-1. Inspect the XDA `broadcomCM` CM9 Beta 5.1 MTD base ZIP (read-only) and draft the concrete M3 under-the-hood optimization blueprint: debloat list, LowMemoryKiller & Dalvik tuning (`dalvik.vm.heapsize`, `heapgrowthlimit`), updated CA certificates, static ARMv6 TLS 1.3 local proxy, and `/sd-ext` offloading.
-2. Add an automated ARMv6 + VFP instruction verification gate checking every native binary/library for zero ARMv7/NEON instructions.
+- **ROM Slot Registry (`..\artifacts\avd\slots.json`, outside Git, auto-seeded if absent):**
+  - `activeSlotId` defaults to `tassve_ics_base`. Seeded with two protected baseline slots:
+    - `tassve_ics_base` — ICS 4.0.3 (Baseline), API `15`, `CM9 Beta 5.1 MTD`
+    - `tassve_kk_base` — KitKat 4.4.2 (Baseline; `r03` image reports `4.4.4`), API `19`, `CM11 Final MTD`
+- **Scripts updated:**
+  - `scripts/launch_emu.ps1` (`[-AvdName tassve_ics_base] [-Port 5554] [-Gui] [-WipeData]`) — boots any slot's AVD with its own `sdcard.img` and verified QEMU1 VNC flags (`-engine classic -gpu off -no-window -qemu -vnc 127.0.0.1:<display>`).
+  - `scripts/checkpoint_avd.ps1` (`-Action save|restore|list [-AvdName tassve_ics_base] [-Name ...] [-Force]`) — per-slot isolation under `..\artifacts\checkpoints\<avdName>\<checkpointName>\`. Existing `m1_clean` migrated to `..\artifacts\checkpoints\tassve_ics_base\m1_clean\` (SHA256 verified); KitKat baseline saved at `..\artifacts\checkpoints\tassve_kk_base\kk_clean\` (`246.00 MB`).
+  - `scripts/capture_baseline.ps1` default `-BootTimeoutSeconds` bumped to `300`.
+- **Flutter Workbench (`emulator-ui/`):**
+  - `SlotService` (`lib/services/slot_service.dart`): atomic `slots.json` writes, `switchSlot`, `cloneSlot` (copies `.ini` + `.avd\`, rewrites `path`/`path.rel`/`AvdId`/`avd.ini.displayname`/`sdcard.path`, skips `*.lock` and `hardware-qemu.ini`), `deleteSlot` (blocks baseline and active slots), strictly refuses all mutations unless `EmulatorState.stopped`.
+  - `CheckpointService` scoped to `..\artifacts\checkpoints\<activeAvdName>\` with `m1_clean` and `kk_clean` protected.
+  - Compact ROM Slot chip/dropdown in `PhoneStage` top bar (locked with lock icon + tooltip when running), slot/API badge in `Dashboard` Active Session card, and **Slots & Checkpoints** management tab.
+  - `TelemetryParser.parseAndroidDf` updated to accept `/storage/sdcard` as fallback alias for `/mnt/sdcard` on API 19.
+- **ICS vs KitKat E2E Summary (full report: [docs/baseline_m2_4_kitkat.md](docs/baseline_m2_4_kitkat.md)):**
+  - **ICS (`tassve_ics_base`):** cold boot `39.2 s`, active RAM `105.5 MB`, cached `85.3 MB`, free `142.8 MB`, `/system` `161M/775M`, `/data` `6M/174M`, VNC `28.79 fps` pull / `24.24–28.51 fps` active.
+  - **KitKat (`tassve_kk_base`):** cold boot `69.8 s`, `ro.config.low_ram=true`, active RAM `70.7 MB`, cached `109.2 MB`, free `151.2 MB`, `/system` `261.9M/541.9M`, `/data` `13.4M/177.0M`, VNC `28.41 fps` pull / `32.31 fps` active (`KK_SWIPE_DIFF=89.98%`), `KEY_MENU` `0.15 ms`, screenshot `..\artifacts\screenshots\tassve_kk_20261227_043323.png` (`18,645 bytes`).
+  - **Disk usage:** `..\artifacts\` = **`3,500.81 MB (3.419 GB)`** (`9.96 GB` free on `C:\`; `downloads_m24\` deleted).
+  - **Verified gates:** `flutter analyze` (`No issues found!`), `flutter test` (`49/49` passed), `flutter build windows --debug` (succeeded), `ORPHAN_EMU=NONE`.
+
+## 11. Exact Next Atomic Step (M3.1)
+
+1. Decide target ROM base (**ICS / CM9 Beta 5.1 MTD** vs **KitKat / CM11 Final MTD**) weighing KitKat's lower RAM (`ro.config.low_ram=true`, `70.7 MB` active vs `105.5 MB`) against ICS's smaller `/system` footprint (`161 MB` vs `261.9 MB`).
+2. Clone the chosen baseline slot in the Workbench (`Slots & Checkpoints` -> `Clone`) before applying any modifications, then draft the M3 under-the-hood optimization blueprint (debloat list, LowMemoryKiller & Dalvik tuning, updated CA certificates, static ARMv6 TLS 1.3 local proxy, `/sd-ext` offloading, and automated ARMv6+VFP instruction verification gate).
 3. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.

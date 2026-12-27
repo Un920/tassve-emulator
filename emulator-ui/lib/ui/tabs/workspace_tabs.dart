@@ -1026,16 +1026,21 @@ class _ActiveSessionCardState extends State<_ActiveSessionCard> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final svc = widget.emulatorService;
-    final merged = Listenable.merge(<Listenable>[svc, svc.screenStream]);
+    final merged = Listenable.merge(<Listenable>[
+      svc,
+      svc.screenStream,
+      svc.slotService,
+    ]);
 
     return ListenableBuilder(
       listenable: merged,
       builder: (context, _) {
         final state = svc.state;
+        final activeSlot = svc.slotService.activeSlot;
         final statusColor = _statusPillColor(context, state);
         final bootDuration = svc.lastBootDuration;
         final bootText = bootDuration == null
-            ? '39.2 s (M1.3)'
+            ? (activeSlot.apiLevel == 15 ? '39.2 s (M1.3)' : '—')
             : '${(bootDuration.inMilliseconds / 1000).toStringAsFixed(1)} s';
         final stream = svc.screenStream;
         final fpsText = stream.status == ScreenStreamStatus.streaming
@@ -1056,6 +1061,36 @@ class _ActiveSessionCardState extends State<_ActiveSessionCard> {
                       'Active Session',
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.primary.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: scheme.primary.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Text(
+                            activeSlot.androidApiBadge,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 10.5,
+                              color: scheme.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -1097,6 +1132,14 @@ class _ActiveSessionCardState extends State<_ActiveSessionCard> {
                             ),
                           ),
                         ],
+                      ),
+                      Divider(
+                        height: 1,
+                        color: scheme.outlineVariant.withValues(alpha: 0.35),
+                      ),
+                      _KeyValueLine(
+                        label: 'ROM Slot',
+                        value: activeSlot.name,
                       ),
                       Divider(
                         height: 1,
