@@ -346,7 +346,7 @@ class _SpecChip extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
         decoration: BoxDecoration(
           color: scheme.surfaceContainerHighest.withValues(alpha: 0.78),
           borderRadius: BorderRadius.circular(8),
@@ -354,16 +354,19 @@ class _SpecChip extends StatelessWidget {
             color: scheme.primary.withValues(alpha: 0.24),
           ),
         ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontFamily: 'Consolas',
-            fontWeight: FontWeight.w600,
-            color: scheme.onSurface,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            softWrap: false,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontFamily: 'Consolas',
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+            ),
           ),
         ),
       ),
@@ -388,7 +391,7 @@ class _BreakdownPill extends StatelessWidget {
     final scheme = theme.colorScheme;
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
         decoration: BoxDecoration(
           color: scheme.surfaceContainerLowest.withValues(alpha: 0.8),
           borderRadius: BorderRadius.circular(9),
@@ -396,31 +399,33 @@ class _BreakdownPill extends StatelessWidget {
             color: scheme.outlineVariant.withValues(alpha: 0.35),
           ),
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: dotColor,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: dotColor,
+                ),
               ),
-            ),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
+              const SizedBox(width: 4),
+              Text(
                 '$label $value',
-                overflow: TextOverflow.ellipsis,
+                maxLines: 1,
+                softWrap: false,
                 style: theme.textTheme.labelMedium?.copyWith(
                   fontFamily: 'Consolas',
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -838,9 +843,9 @@ class _RamBudgetCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 _BreakdownPill(
-                  label: 'Rsv',
-                  value: '${rsvMb.round()}M',
-                  dotColor: amberReserve,
+                  label: 'Active',
+                  value: '${usedMb.round()}M',
+                  dotColor: activeArcColor,
                 ),
               ],
             ),
@@ -865,14 +870,18 @@ class _RamBudgetCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Expanded(
-                    child: Text(
-                      '70M GPU reserve = 340M floor − 270M cap',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontFamily: 'Consolas',
-                        fontSize: 11,
-                        color: scheme.onSurface,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '70 MB GPU reserve (340M floor vs 270M cap)',
+                        maxLines: 1,
+                        softWrap: false,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontFamily: 'Consolas',
+                          fontSize: 11,
+                          color: scheme.onSurface,
+                        ),
                       ),
                     ),
                   ),
@@ -1119,8 +1128,8 @@ class _ActiveSessionCardState extends State<_ActiveSessionCard> {
                       ),
                       _KeyValueLine(
                         label: 'QEMU Console',
-                        value: '127.0.0.1:${svc.consolePort} '
-                            '(${svc.isConsoleReachable ? 'Online' : 'Idle'})',
+                        value: '127.0.0.1:${svc.consolePort} • '
+                            '${svc.isConsoleReachable ? 'Online' : 'Idle'}',
                       ),
                     ],
                   ),
@@ -1704,17 +1713,22 @@ class _KeyValueLine extends StatelessWidget {
             color: scheme.onSurfaceVariant,
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: 8),
         Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.right,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontSize: 13,
-              fontFamily: 'Consolas',
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurface,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              softWrap: false,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 12.5,
+                fontFamily: 'Consolas',
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
             ),
           ),
         ),

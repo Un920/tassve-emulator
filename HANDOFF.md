@@ -157,6 +157,7 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
 - **Tools Tab (`emulator-ui/lib/ui/tabs/workspace_tabs.dart`):**
   - Keeps QEMU Console Ping, Hardware Keys table, and 1-Click Screenshot; adds **Install APK** (native PowerShell OpenFileDialog + `adb -s <serial> install -r`) and **Send Text** (escaped ASCII via `adb -s <serial> shell input text`).
 - **Verified gates:** `flutter analyze` (0 issues), `flutter test` (`41/41` passed), `flutter build windows --debug` (succeeded), live E2E (`7` 1 Hz ticks, CPU `2.0% -> 46.6%` on Menu key, 4/4 `df` mounts, `697/697` parsed `threadtime` logcat lines, `m1_clean` `22.28 MB` SHA256 manifest valid, `ORPHAN_EMU=NONE`, `LEAKED_ADB=NONE`).
+- **UI Sharpness & Label Polish:** `PhoneStage` supports DPR-aware integer physical-pixel scaling (`1x / 2x / 3x / Fit`, border outside exact viewport pixels) and `Sharp / Smooth` filter toggle (`Sharp` default: `FilterQuality.none` + `isAntiAlias: false`). `DashboardTab` spec chips, breakdown pills (RAM row now `Free / Cache / Active`, removing duplicate `Rsv`), reserve note, and `Active Session` values use `FittedBox(fit: BoxFit.scaleDown)` with zero ellipsis clipping at `1280x720` and `1120x630`.
 
 ## 10. Exact Next Atomic Step (M3.1)
 

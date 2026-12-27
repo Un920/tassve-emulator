@@ -12,6 +12,85 @@ import '../../services/qemu_console_client.dart';
 import '../../services/screen_stream_service.dart';
 import '../../services/screenshot_service.dart';
 
+/// Viewport scaling modes for the 240×320 LDPI display.
+enum ViewportScaleMode {
+  x1('1x', 1),
+  x2('2x', 2),
+  x3('3x', 3),
+  fit('Fit', null);
+
+  const ViewportScaleMode(this.label, this.requestedMultiplier);
+
+  final String label;
+  final int? requestedMultiplier;
+}
+
+/// Texture sampling mode for the live VNC display surface.
+enum ViewportFilterMode {
+  sharp('Sharp'),
+  smooth('Smooth');
+
+  const ViewportFilterMode(this.label);
+
+  final String label;
+}
+
+/// Computed logical viewport size aligned to whole physical pixels.
+class ViewportScaleResult {
+  const ViewportScaleResult({
+    required this.logicalSize,
+    required this.physicalMultiplier,
+    required this.isClamped,
+  });
+
+  final Size logicalSize;
+  final int? physicalMultiplier;
+  final bool isClamped;
+}
+
+/// Pure DPR-aware integer physical-pixel scaling calculator for 240×320.
+class ViewportScaleCalculator {
+  const ViewportScaleCalculator._();
+
+  static ViewportScaleResult compute({
+    required ViewportScaleMode mode,
+    required double maxLogicalWidth,
+    required double maxLogicalHeight,
+    required double devicePixelRatio,
+    int nativeWidth = QemuConsoleProtocol.screenWidth,
+    int nativeHeight = QemuConsoleProtocol.screenHeight,
+  }) {
+    final dpr = devicePixelRatio > 0 ? devicePixelRatio : 1.0;
+    final maxPhysW = math.max(1, (maxLogicalWidth * dpr).floor());
+    final maxPhysH = math.max(1, (maxLogicalHeight * dpr).floor());
+
+    if (mode == ViewportScaleMode.fit ||
+        maxPhysW < nativeWidth ||
+        maxPhysH < nativeHeight) {
+      final scale = math.min(maxPhysW / nativeWidth, maxPhysH / nativeHeight);
+      final fitPhysW = math.max(1, (nativeWidth * scale).floor());
+      final fitPhysH = math.max(1, (nativeHeight * scale).floor());
+      return ViewportScaleResult(
+        logicalSize: Size(fitPhysW / dpr, fitPhysH / dpr),
+        physicalMultiplier: null,
+        isClamped: mode != ViewportScaleMode.fit,
+      );
+    }
+
+    final requested = mode.requestedMultiplier!;
+    final maxIntMult = math.max(
+      1,
+      math.min(maxPhysW ~/ nativeWidth, maxPhysH ~/ nativeHeight),
+    );
+    final mult = math.min(requested, maxIntMult);
+    return ViewportScaleResult(
+      logicalSize: Size((mult * nativeWidth) / dpr, (mult * nativeHeight) / dpr),
+      physicalMultiplier: mult,
+      isClamped: mult < requested,
+    );
+  }
+}
+
 /// Pure viewport-to-Android coordinate mapper (clamped to `0..239 x 0..319`).
 class ViewportCoordinateMapper {
   const ViewportCoordinateMapper._();
@@ -119,7 +198,8 @@ class PhoneStage extends StatefulWidget {
 
 class _PhoneStageState extends State<PhoneStage>
     with SingleTickerProviderStateMixin {
-  int _scaleFactor = 2; // 2x (480x640) or 3x (720x960)
+  ViewportScaleMode _scaleMode = ViewportScaleMode.x2;
+  ViewportFilterMode _filterMode = ViewportFilterMode.sharp;
   bool _capturingScreenshot = false;
   late final AnimationController _pulseController;
   final Set<HardwareButton> _activeKeyboardButtons = <HardwareButton>{};
@@ -230,26 +310,26 @@ class _PhoneStageState extends State<PhoneStage>
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            // Compute target viewport size (exact 240:320 = 3:4 aspect ratio)
-            // clamped cleanly to available stage width & height.
-            final desiredWidth = _scaleFactor == 2 ? 480.0 : 720.0;
-            final desiredHeight = _scaleFactor == 2 ? 640.0 : 960.0;
-
+            final dpr = MediaQuery.of(context).devicePixelRatio;
             const chromeHeight = 232.0;
             const chromeWidth = 108.0;
+            const borderWidth = 1.4;
 
             final maxScreenHeight =
                 math.max(220.0, constraints.maxHeight - chromeHeight);
             final maxScreenWidth =
                 math.max(165.0, constraints.maxWidth - chromeWidth);
 
-            final widthScale = maxScreenWidth / desiredWidth;
-            final heightScale = maxScreenHeight / desiredHeight;
-            final clampFactor = math.min(1.0, math.min(widthScale, heightScale));
+            final scaleResult = ViewportScaleCalculator.compute(
+              mode: _scaleMode,
+              maxLogicalWidth: maxScreenWidth,
+              maxLogicalHeight: maxScreenHeight,
+              devicePixelRatio: dpr,
+            );
 
-            final screenWidth = desiredWidth * clampFactor;
-            final screenHeight = desiredHeight * clampFactor;
-            final isClamped = clampFactor < 0.99;
+            final screenWidth = scaleResult.logicalSize.width;
+            final screenHeight = scaleResult.logicalSize.height;
+            final isClamped = scaleResult.isClamped;
 
             return Container(
               color: scheme.surfaceContainerLowest,
@@ -263,15 +343,19 @@ class _PhoneStageState extends State<PhoneStage>
                     canStart: canStart,
                     canStop: canStop,
                     canRestart: canRestart,
-                    scaleFactor: _scaleFactor,
+                    scaleMode: _scaleMode,
+                    filterMode: _filterMode,
                     screenStream: service.screenStream,
                     capturingScreenshot: _capturingScreenshot,
                     onStart: () => unawaited(service.start()),
                     onStop: () => unawaited(service.stop()),
                     onRestart: () => unawaited(service.restart()),
                     onScreenshot: () => unawaited(_handleScreenshot()),
-                    onScaleChanged: (scale) => setState(() {
-                      _scaleFactor = scale;
+                    onScaleModeChanged: (mode) => setState(() {
+                      _scaleMode = mode;
+                    }),
+                    onFilterModeChanged: (mode) => setState(() {
+                      _filterMode = mode;
                     }),
                   ),
                   const SizedBox(height: 8),
@@ -360,13 +444,12 @@ class _PhoneStageState extends State<PhoneStage>
                                   ],
                                 ),
                                 const SizedBox(height: 8),
-                                // Exact 240:320 (3:4) display viewport
-                                // Sleek accent rim (green stays strictly on Running pill)
+                                // Exact inner pixel size (border sits outside viewport pixels)
                                 AnimatedContainer(
                                   duration: const Duration(milliseconds: 280),
                                   curve: Curves.easeOutCubic,
-                                  width: screenWidth,
-                                  height: screenHeight,
+                                  width: screenWidth + (borderWidth * 2),
+                                  height: screenHeight + (borderWidth * 2),
                                   decoration: BoxDecoration(
                                     color: scheme.surfaceContainerHighest
                                         .withValues(alpha: 0.25),
@@ -374,7 +457,7 @@ class _PhoneStageState extends State<PhoneStage>
                                     border: Border.all(
                                       color:
                                           scheme.primary.withValues(alpha: 0.78),
-                                      width: 1.4,
+                                      width: borderWidth,
                                     ),
                                     boxShadow: [
                                       BoxShadow(
@@ -384,11 +467,18 @@ class _PhoneStageState extends State<PhoneStage>
                                       ),
                                     ],
                                   ),
-                                  child: _InteractivePhoneViewport(
-                                    service: service,
-                                    statusColor: statusColor,
-                                    scaleFactor: _scaleFactor,
-                                    isClamped: isClamped,
+                                  child: SizedBox(
+                                    width: screenWidth,
+                                    height: screenHeight,
+                                    child: _InteractivePhoneViewport(
+                                      service: service,
+                                      statusColor: statusColor,
+                                      scaleMode: _scaleMode,
+                                      filterMode: _filterMode,
+                                      physicalMultiplier:
+                                          scaleResult.physicalMultiplier,
+                                      isClamped: isClamped,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(height: 8),
@@ -595,14 +685,16 @@ class _TopControlBar extends StatelessWidget {
     required this.canStart,
     required this.canStop,
     required this.canRestart,
-    required this.scaleFactor,
+    required this.scaleMode,
+    required this.filterMode,
     required this.screenStream,
     required this.capturingScreenshot,
     required this.onStart,
     required this.onStop,
     required this.onRestart,
     required this.onScreenshot,
-    required this.onScaleChanged,
+    required this.onScaleModeChanged,
+    required this.onFilterModeChanged,
   });
 
   final EmulatorState state;
@@ -611,14 +703,16 @@ class _TopControlBar extends StatelessWidget {
   final bool canStart;
   final bool canStop;
   final bool canRestart;
-  final int scaleFactor;
+  final ViewportScaleMode scaleMode;
+  final ViewportFilterMode filterMode;
   final ScreenStreamSource screenStream;
   final bool capturingScreenshot;
   final VoidCallback onStart;
   final VoidCallback onStop;
   final VoidCallback onRestart;
   final VoidCallback onScreenshot;
-  final ValueChanged<int> onScaleChanged;
+  final ValueChanged<ViewportScaleMode> onScaleModeChanged;
+  final ValueChanged<ViewportFilterMode> onFilterModeChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -727,19 +821,59 @@ class _TopControlBar extends StatelessWidget {
               ],
             ),
           ),
-          // 2x / 3x viewport scale toggle (vivid accent fill via theme)
-          SegmentedButton<int>(
+          // DPR-aware integer scale toggle (1x / 2x / 3x / Fit)
+          SegmentedButton<ViewportScaleMode>(
             showSelectedIcon: false,
             style: const ButtonStyle(
               visualDensity: VisualDensity.compact,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: WidgetStatePropertyAll<EdgeInsets>(
+                EdgeInsets.symmetric(horizontal: 8),
+              ),
             ),
             segments: const [
-              ButtonSegment<int>(value: 2, label: Text('2x')),
-              ButtonSegment<int>(value: 3, label: Text('3x')),
+              ButtonSegment<ViewportScaleMode>(
+                value: ViewportScaleMode.x1,
+                label: Text('1x'),
+              ),
+              ButtonSegment<ViewportScaleMode>(
+                value: ViewportScaleMode.x2,
+                label: Text('2x'),
+              ),
+              ButtonSegment<ViewportScaleMode>(
+                value: ViewportScaleMode.x3,
+                label: Text('3x'),
+              ),
+              ButtonSegment<ViewportScaleMode>(
+                value: ViewportScaleMode.fit,
+                label: Text('Fit'),
+              ),
             ],
-            selected: <int>{scaleFactor},
-            onSelectionChanged: (sel) => onScaleChanged(sel.first),
+            selected: <ViewportScaleMode>{scaleMode},
+            onSelectionChanged: (sel) => onScaleModeChanged(sel.first),
+          ),
+          // Nearest-neighbor vs smooth filter toggle
+          SegmentedButton<ViewportFilterMode>(
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: WidgetStatePropertyAll<EdgeInsets>(
+                EdgeInsets.symmetric(horizontal: 8),
+              ),
+            ),
+            segments: const [
+              ButtonSegment<ViewportFilterMode>(
+                value: ViewportFilterMode.sharp,
+                label: Text('Sharp'),
+              ),
+              ButtonSegment<ViewportFilterMode>(
+                value: ViewportFilterMode.smooth,
+                label: Text('Smooth'),
+              ),
+            ],
+            selected: <ViewportFilterMode>{filterMode},
+            onSelectionChanged: (sel) => onFilterModeChanged(sel.first),
           ),
         ],
       ),
@@ -751,13 +885,17 @@ class _InteractivePhoneViewport extends StatefulWidget {
   const _InteractivePhoneViewport({
     required this.service,
     required this.statusColor,
-    required this.scaleFactor,
+    required this.scaleMode,
+    required this.filterMode,
+    required this.physicalMultiplier,
     required this.isClamped,
   });
 
   final EmulatorProcessService service;
   final Color statusColor;
-  final int scaleFactor;
+  final ViewportScaleMode scaleMode;
+  final ViewportFilterMode filterMode;
+  final int? physicalMultiplier;
   final bool isClamped;
 
   @override
@@ -872,6 +1010,7 @@ class _InteractivePhoneViewportState extends State<_InteractivePhoneViewport> {
                               image: frame,
                               touchPosition: _touchIndicatorPos,
                               accentColor: scheme.primary,
+                              filterMode: widget.filterMode,
                             ),
                           ),
                         ),
@@ -883,7 +1022,8 @@ class _InteractivePhoneViewportState extends State<_InteractivePhoneViewport> {
                     service: widget.service,
                     stream: stream,
                     statusColor: widget.statusColor,
-                    scaleFactor: widget.scaleFactor,
+                    scaleMode: widget.scaleMode,
+                    physicalMultiplier: widget.physicalMultiplier,
                     isClamped: widget.isClamped,
                   ),
           ),
@@ -898,11 +1038,13 @@ class _LiveScreenPainter extends CustomPainter {
     required this.image,
     required this.touchPosition,
     required this.accentColor,
+    required this.filterMode,
   });
 
   final ui.Image image;
   final Offset? touchPosition;
   final Color accentColor;
+  final ViewportFilterMode filterMode;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -913,7 +1055,10 @@ class _LiveScreenPainter extends CustomPainter {
       image.height.toDouble(),
     );
     final dstRect = Offset.zero & size;
-    final paint = Paint()..filterQuality = FilterQuality.none;
+    final isSharp = filterMode == ViewportFilterMode.sharp;
+    final paint = Paint()
+      ..filterQuality = isSharp ? FilterQuality.none : FilterQuality.medium
+      ..isAntiAlias = !isSharp;
     canvas.drawImageRect(image, srcRect, dstRect, paint);
 
     final touch = touchPosition;
@@ -934,7 +1079,8 @@ class _LiveScreenPainter extends CustomPainter {
   bool shouldRepaint(covariant _LiveScreenPainter oldDelegate) {
     return !identical(oldDelegate.image, image) ||
         oldDelegate.touchPosition != touchPosition ||
-        oldDelegate.accentColor != accentColor;
+        oldDelegate.accentColor != accentColor ||
+        oldDelegate.filterMode != filterMode;
   }
 }
 
@@ -944,14 +1090,16 @@ class _ViewportPlaceholder extends StatelessWidget {
     required this.service,
     required this.stream,
     required this.statusColor,
-    required this.scaleFactor,
+    required this.scaleMode,
+    required this.physicalMultiplier,
     required this.isClamped,
   });
 
   final EmulatorProcessService service;
   final ScreenStreamSource stream;
   final Color statusColor;
-  final int scaleFactor;
+  final ViewportScaleMode scaleMode;
+  final int? physicalMultiplier;
   final bool isClamped;
 
   @override
@@ -1031,7 +1179,8 @@ class _ViewportPlaceholder extends StatelessWidget {
             child: Column(
               children: [
                 Text(
-                  '240×320 RGB565 • 120 dpi • ${scaleFactor}x'
+                  '240×320 RGB565 • 120 dpi • '
+                  '${physicalMultiplier != null ? '${physicalMultiplier}x' : scaleMode.label}'
                   '${isClamped ? ' (fit)' : ''}',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.labelSmall?.copyWith(
