@@ -1,6 +1,6 @@
 import 'dart:io';
 
-/// Resolved absolute paths inside the tassve-workbench workspace.
+/// Resolved absolute paths inside the tassve-emulator workspace.
 class WorkspacePaths {
   const WorkspacePaths({
     required this.repoRoot,
@@ -33,8 +33,9 @@ class WorkspacePaths {
   final String settingsPath;
 }
 
-/// Locates the tassve-workbench repo root and sibling `artifacts\` directory
-/// whether launched via `flutter run` or the compiled Windows executable.
+/// Locates the tassve-emulator root (a repo checkout, or a portable release folder
+/// with `scripts\` next to the `.exe`) and the shared `artifacts\` directory
+/// (searched in the root and every ancestor; the root itself may live inside it).
 class WorkspacePathResolver {
   const WorkspacePathResolver._();
 
@@ -63,7 +64,7 @@ class WorkspacePathResolver {
     }
 
     throw StateError(
-      'Unable to locate tassve-workbench repository root (expected '
+      'Unable to locate tassve-emulator root (expected '
       'scripts\\launch_emu.ps1, scripts\\stop_emu.ps1, and '
       'scripts\\checkpoint_avd.ps1).',
     );
@@ -95,7 +96,7 @@ class WorkspacePathResolver {
 
   static WorkspacePaths _buildPaths(Directory repoRoot) {
     final rootPath = repoRoot.path;
-    final artifactsDir = _join(repoRoot.parent.path, 'artifacts');
+    final artifactsDir = _findArtifactsDir(repoRoot);
     final isolatedAdb = _join(
       artifactsDir,
       'legacy-sdk',
@@ -123,14 +124,31 @@ class WorkspacePathResolver {
     );
   }
 
+  static String _findArtifactsDir(Directory root) {
+    var current = root.absolute;
+    while (true) {
+      final name = current.uri.pathSegments.lastWhere(
+        (s) => s.isNotEmpty,
+        orElse: () => '',
+      );
+      if (name.toLowerCase() == 'artifacts') {
+        return current.path;
+      }
+      final candidate = Directory(_join(current.path, 'artifacts'));
+      if (candidate.existsSync()) {
+        return candidate.path;
+      }
+      final parent = current.parent;
+      if (parent.path == current.path) {
+        return _join(root.parent.path, 'artifacts');
+      }
+      current = parent;
+    }
+  }
+
   static String _join(String a, String b, [String? c, String? d]) {
     final sep = Platform.pathSeparator;
-    final parts = <String>[
-      a,
-      b,
-      ?c,
-      ?d,
-    ];
+    final parts = <String>[a, b, ?c, ?d];
     return parts
         .map((part) {
           var s = part;

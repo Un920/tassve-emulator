@@ -13,7 +13,16 @@ if ($AvdName -notmatch '^[A-Za-z0-9._-]+$') {
 }
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$ArtifactsDir = Join-Path (Split-Path -Parent $RepoRoot) 'artifacts'
+$ArtifactsDir = & {
+    $dir = $RepoRoot
+    while ($dir) {
+        if ((Split-Path -Leaf $dir) -eq 'artifacts') { return $dir }
+        $candidate = Join-Path $dir 'artifacts'
+        if (Test-Path -LiteralPath $candidate -PathType Container) { return $candidate }
+        $dir = Split-Path -Parent $dir
+    }
+    return (Join-Path (Split-Path -Parent $RepoRoot) 'artifacts')
+}
 $SdkRoot = Join-Path $ArtifactsDir 'legacy-sdk'
 $AvdHome = Join-Path $ArtifactsDir 'avd'
 $SlotsFile = Join-Path $AvdHome 'slots.json'

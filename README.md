@@ -1,47 +1,116 @@
-# Project TassVE Modern
+<p align="center"><img src="assets/flutter-logo.svg" width="140" alt="Built with Flutter" /></p>
 
-A modernized, heavily optimized Android 4.0.4 (CyanogenMod 9) ROM experience for the **Samsung Galaxy Mini Plus (GT-S5570I)**, codename `tassve`, developed and tested on a constrained emulator before flashing real hardware.
+<h1 align="center">TassVE Emulator</h1>
 
-## Route A Architecture (Mandatory)
+<p align="center">
+  <img alt="Flutter" src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" />
+  <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white" />
+  <img alt="Target GT-S5570I" src="https://img.shields.io/badge/Target-GT--S5570I-3DDC84?logo=android&logoColor=white" />
+  <a href="https://github.com/Un920/tassve-emulator/releases/tag/v1.0.0"><img alt="Latest Release v1.0.0" src="https://img.shields.io/badge/Release-v1.0.0-29B6F6" /></a>
+</p>
 
-This project explicitly avoids downloading or compiling the 20-30 GB CM9/AOSP source tree:
+## What It Is
 
-- **Disk budget:** Total project disk usage must stay strictly under **2.5 GB**.
-- **Emulator baseline:** Pre-built Android 4.0.3 (API 15) ARM EABI goldfish emulator image running on **Android Emulator 28.0.25 (QEMU1)**. Emulator `29.0.6+` removed QEMU1 and cannot boot API 15 goldfish images.
-- **ROM baseline:** Pre-built XDA `broadcomCM` CM9 Beta 5.1 MTD ROM for GT-S5570I.
-- **Customization workflow:** On-demand upstream GitHub file inspection, `apktool`/`jadx`/smali patching, custom zero-dependency API 15 Java apps, static ARMv6+VFP native helpers, and (if needed in M5) a standalone Broadcom kernel build.
+TassVE Emulator is a custom Flutter desktop workbench that emulates the hardware profile of the **Samsung Galaxy Mini Plus (GT-S5570I, codename `tassve`)** on top of the legacy QEMU1 Android emulator:
 
-## Target Hardware Constraints (Never Violate)
+- 240x320 LDPI display with a live VNC display stream
+- 270 MB RAM cap monitoring (budget gauge)
+- Hardware button pills (Home, Back, Menu, Power, Volume) with keyboard shortcuts
+- 1 Hz CPU / RAM / storage telemetry
+- Live, filterable Logcat
+- ROM slot switcher (multiple isolated AVDs)
+- Screenshots and persistent Dark/Light themes with custom accent colors
 
-- **SoC / CPU:** Broadcom BCM21553, ARMv6 + VFP @ 832 MHz (**NO ARMv7, NO NEON**)
-- **RAM:** ~270 MB usable RAM cap
-- **Storage:** 512 MB NAND (~180 MB `/data`)
-- **Display:** `240x320` @ `120 dpi` (LDPI)
-- **OS / API:** Android 4.0.4 / API 15
+> [!IMPORTANT]
+> **Companion ROM repository: [Un920/tassve-rom](https://github.com/Un920/tassve-rom)**
+> Building and testing the modernized GT-S5570I ROM is the entire purpose of this emulator. Without the ROM images and environment from `tassve-rom`, this emulator is not useful on its own.
 
-## Hard Safety Rules
+## Milestone Tracker
 
-- `../backups/` holds irreplaceable stock NAND/EFS dumps (`bml15.img`) and Nandroid backups. It is **strictly off-limits** — never read, list, modify, move, delete, or copy anything from it into this repo.
-- Large binaries, emulator images, SDK downloads, and ROM zips must remain outside Git (in `../artifacts/` or gitignored local tool folders).
-
-## Repository Layout
-
-- `scripts/` — Automation, telemetry, patching, and verification scripts (starting M1.2+).
-- `docs/` — Supporting technical documentation and captured reports.
-- `tools/` — Placeholder directory for local CLI helpers (downloaded binaries are gitignored; scripts and `.gitkeep` are tracked).
-- `emulator-ui/` — Material 3 desktop emulator workbench (Milestone M2).
-- `patches/` — ROM overlays, smali/resource patches, and app/proxy configs (Milestones M3-M4).
-- `PROJECT_STATUS.md` — Specs, disk budget, milestone pass/fail gates, baseline metrics table, and technical decisions log.
-- `HANDOFF.md` — 30-second cold-start guide for agents, including host audit results and the next atomic step.
-
-## 5-Milestone Roadmap
-
-| Milestone | Summary | Status |
+| Milestone | Scope | Status |
 | --- | --- | --- |
-| **M1.1** | Repo scaffolding, continuity docs, and host environment audit | Complete |
-| **M1.2** | Minimal API 15 SDK + Emulator 28.0.25 (QEMU1) setup + headless `240x320` / 270 MB boot | Pending |
-| **M1.3** | Baseline telemetry capture (boot time, RAM, storage, screenshot) and verification | Pending |
-| **M2** | Material 3 desktop emulator workbench (framebuffer, buttons, stats, logcat, snapshots) | Pending |
-| **M3** | Under-the-hood optimization (debloat, LMK/Dalvik, CA certs, TLS 1.3 proxy, `/sd-ext`, ARMv6 gate) | Pending |
-| **M4** | Material 3 / One UI inspired UI overhaul + lean API 15 replacement system apps | Pending |
-| **M5** | Real GT-S5570I (`tassve`) packaging, Broadcom kernel tuning, and hardware validation | Pending |
+| M1 | Foundation: isolated QEMU1 SDK, headless `tassve` AVD, baseline capture | Complete |
+| M2.1 | Material 3 workbench shell, QEMU console control plane, hardware buttons | Complete |
+| M2.2 | Live display stream (VNC), touch and swipe input, screenshots | Complete |
+| M2.3 | 1 Hz telemetry dashboard, filterable Logcat, checkpoints and tools | Complete |
+| M2.4 | Multi-ROM slot system | Complete |
+| Workbench Final Polish / v1.0.0 | Stage and dashboard polish, crisp Fit display, persistent themes, portable release | Complete |
+
+ROM Milestones 3 to 5 (optimization, UI/UX overhaul, real hardware) are tracked in [tassve-rom](https://github.com/Un920/tassve-rom).
+
+## User Guide
+
+### Prerequisites
+
+- Windows 10 or 11, x64
+- The companion legacy Android SDK (Emulator 28.0.25 with QEMU1 `emulator-arm.exe`, `platform-tools`) and the AVDs/ROM slots from [tassve-rom](https://github.com/Un920/tassve-rom), stored in a shared `artifacts\` folder (`legacy-sdk\`, `avd\`, `checkpoints\`)
+- PowerShell 5.1 (included with Windows)
+
+### Installation
+
+1. Download `tassve-emulator-v1.0.0-win64.zip` from [GitHub Releases](https://github.com/Un920/tassve-emulator/releases).
+2. Extract it anywhere that has an `artifacts\` folder in the same folder or in any parent folder:
+
+   ```
+   GT-S5570I\
+     artifacts\                          legacy-sdk\, avd\, checkpoints\ ...
+     tassve-emulator-v1.0.0-win64\
+       tassve_workbench.exe
+       scripts\                          launch_emu.ps1, stop_emu.ps1, checkpoint_avd.ps1
+       data\, *.dll
+   ```
+3. Run `tassve_workbench.exe`.
+
+### Usage
+
+- **Slots:** pick a ROM slot, then start or stop it from the stage controls. Stop a slot before switching.
+- **Hardware buttons:** each pill shows its shortcut: `Home` Home, `Esc` Back, `M` Menu, `P` Power, `Up` / `+` Volume Up, `Down` / `-` Volume Down.
+- **Display:** click and drag on the screen for touch input. Use **Fit** for a crisp nearest-neighbor scale of the 240x320 display.
+- **Dashboard:** the RAM gauge tracks usage against the 270 MB budget. CPU and storage update at 1 Hz.
+- **Logcat:** stream live output and filter by level or text.
+- **Screenshots:** the camera button saves a PNG to `artifacts\screenshots\`.
+- **Themes:** choose Dark or Light and save custom accent colors as hex swatches. Settings persist in `artifacts\workbench_settings.json`.
+
+### Building from Source
+
+Requires the [Flutter SDK](https://docs.flutter.dev/get-started/install/windows/desktop) (stable, with Visual Studio "Desktop development with C++").
+
+```powershell
+git clone https://github.com/Un920/tassve-emulator.git
+cd tassve-emulator\emulator-ui
+flutter pub get
+flutter test
+flutter run -d windows
+flutter build windows --release
+```
+
+The built app is in `emulator-ui\build\windows\x64\runner\Release\`. From a repo checkout the app finds `scripts\` in the repo root and `artifacts\` in the nearest parent folder.
+
+---
+
+<sub>TassVE Emulator is an independent project built with Flutter. It is not affiliated with or endorsed by Google LLC. Flutter and the Flutter logo are trademarks of Google LLC.</sub>
+
+## Changelog
+
+### v1.0.0 - Workbench Final Polish
+- Polished phone stage, dashboard cards, crisp Fit display, and persistent themes
+- Stacked CPU/RAM info pills
+- Portable release: scripts and `artifacts\` found next to the `.exe` or in any parent folder
+- Split ROM work into [tassve-rom](https://github.com/Un920/tassve-rom)
+
+### M2.4 - Multi-ROM Slots
+- Slot system with isolated AVDs and an Android 4.4 KitKat baseline slot
+
+### M2.3 - Telemetry, Logcat, Checkpoints
+- Live 1 Hz CPU/RAM/storage telemetry, filterable Logcat, checkpoints and tools
+- Sharp nearest-neighbor display scaling
+
+### M2.2 - Display Stream and Input
+- Live screen stream, touch and swipe input, instant screenshots
+- High-FPS headless QEMU1 VNC transport replaced ADB framebuffer polling
+
+### M2.1 - Workbench Shell
+- Material 3 Flutter shell, QEMU console control plane, 2x2 dashboard grid, accent themes
+
+### M1 - Foundation
+- Repo scaffolding, isolated API 15 QEMU1 emulator, headless `tassve` AVD, baseline telemetry capture

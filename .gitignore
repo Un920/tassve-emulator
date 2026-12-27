@@ -64,3 +64,8 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+
+# Local app settings, screenshots, release output
+workbench_settings.json
+screenshots/
+releases/
