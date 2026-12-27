@@ -4,11 +4,37 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import 'checkpoint_service.dart';
+import 'logcat_service.dart';
 import 'qemu_console_client.dart';
 import 'screen_stream_service.dart';
 import 'screenshot_service.dart';
+import 'telemetry_service.dart';
 import 'vnc_screen_stream_client.dart';
 import 'workspace_path_resolver.dart';
+
+/// Result of a one-shot ADB utility command (install APK / input text).
+class AdbCommandResult {
+  const AdbCommandResult({
+    required this.ok,
+    required this.exitCode,
+    required this.stdout,
+    required this.stderr,
+  });
+
+  final bool ok;
+  final int exitCode;
+  final String stdout;
+  final String stderr;
+
+  String get combinedOutput {
+    final s = stdout.trim();
+    final e = stderr.trim();
+    if (s.isEmpty) return e;
+    if (e.isEmpty) return s;
+    return '$s\n$e';
+  }
+}
 
 /// Lifecycle states exposed to the workbench UI.
 enum EmulatorState {
@@ -50,23 +76,36 @@ class EmulatorProcessService extends ChangeNotifier {
     this.consolePort = 5554,
     QemuConsoleClient? consoleClient,
     ScreenStreamSource? screenStream,
+    TelemetryService? telemetryService,
+    LogcatService? logcatService,
+    CheckpointService? checkpointService,
   })  : _activeSerial = '127.0.0.1:${consolePort + 1}',
         consoleClient = consoleClient ?? QemuConsoleClient(port: consolePort),
         screenStream = screenStream ??
             VncScreenStreamClient(
               port: 5900 + math.max(0, (consolePort - 5554) ~/ 2),
-            );
+            ),
+        telemetryService = telemetryService ??
+            TelemetryService(adbExecutablePath: paths.adbExecutablePath),
+        logcatService = logcatService ??
+            LogcatService(adbExecutablePath: paths.adbExecutablePath),
+        checkpointService =
+            checkpointService ?? CheckpointService(paths: paths);
 
   final WorkspacePaths paths;
   final int consolePort;
   final QemuConsoleClient consoleClient;
   final ScreenStreamSource screenStream;
+  final TelemetryService telemetryService;
+  final LogcatService logcatService;
+  final CheckpointService checkpointService;
 
   EmulatorState _state = EmulatorState.stopped;
   String _activeSerial;
   String _statusDetail = 'Ready to boot tassve_ics_base';
   String? _lastError;
   Duration? _lastBootDuration;
+  DateTime? _runningSince;
   bool _isConsoleReachable = false;
   String? _lastKeyEventSummary;
   String? _lastPingSummary;
@@ -83,6 +122,7 @@ class EmulatorProcessService extends ChangeNotifier {
   String get statusDetail => _statusDetail;
   String? get lastError => _lastError;
   Duration? get lastBootDuration => _lastBootDuration;
+  DateTime? get runningSince => _runningSince;
   bool get isConsoleReachable => _isConsoleReachable;
   String? get lastKeyEventSummary => _lastKeyEventSummary;
   String? get lastPingSummary => _lastPingSummary;
@@ -118,9 +158,15 @@ class EmulatorProcessService extends ChangeNotifier {
     _lastError = error;
 
     if (prev != EmulatorState.running && next == EmulatorState.running) {
+      _runningSince = DateTime.now();
       unawaited(screenStream.start(_activeSerial));
+      unawaited(telemetryService.start(_activeSerial));
+      unawaited(logcatService.start(_activeSerial));
     } else if (prev == EmulatorState.running && next != EmulatorState.running) {
+      _runningSince = null;
       unawaited(screenStream.stop());
+      unawaited(telemetryService.stop());
+      unawaited(logcatService.stop());
     }
 
     _notify();
@@ -277,6 +323,8 @@ class EmulatorProcessService extends ChangeNotifier {
 
     try {
       await screenStream.stop();
+      await telemetryService.stop();
+      await logcatService.stop();
       await consoleClient.disconnect();
       _isConsoleReachable = false;
 
@@ -444,10 +492,156 @@ class EmulatorProcessService extends ChangeNotifier {
     return file;
   }
 
+  /// Escapes ASCII text for `adb -s <serial> shell input text`.
+  static String escapeAdbInputText(String text) {
+    final buf = StringBuffer();
+    for (var i = 0; i < text.length; i++) {
+      final ch = text[i];
+      if (ch == ' ') {
+        buf.write('%s');
+      } else if (r'\"' "'&;|<>()\$`*?~#".contains(ch)) {
+        buf.write('\\');
+        buf.write(ch);
+      } else {
+        buf.write(ch);
+      }
+    }
+    return buf.toString();
+  }
+
+  /// Installs a local `.apk` on the active emulator via `adb -s <serial> install -r`.
+  Future<AdbCommandResult> installApk(String rawPath) async {
+    final apkPath = rawPath.trim().replaceAll('"', '');
+    if (_state != EmulatorState.running) {
+      return const AdbCommandResult(
+        ok: false,
+        exitCode: -1,
+        stdout: '',
+        stderr: 'Emulator must be Running before installing an APK.',
+      );
+    }
+    if (apkPath.isEmpty || !apkPath.toLowerCase().endsWith('.apk')) {
+      return const AdbCommandResult(
+        ok: false,
+        exitCode: -1,
+        stdout: '',
+        stderr: 'Select a valid .apk file path.',
+      );
+    }
+    if (!await File(apkPath).exists()) {
+      return AdbCommandResult(
+        ok: false,
+        exitCode: -1,
+        stdout: '',
+        stderr: 'File not found: $apkPath',
+      );
+    }
+
+    try {
+      final res = await Process.run(
+        paths.adbExecutablePath,
+        <String>['-s', _activeSerial, 'install', '-r', apkPath],
+        runInShell: false,
+      ).timeout(const Duration(seconds: 90));
+      final out = res.stdout.toString();
+      final err = res.stderr.toString();
+      final ok = res.exitCode == 0 && !out.contains('Failure [');
+      final name = apkPath.split(Platform.pathSeparator).last;
+      _recordEvent(ok ? 'Installed APK: $name' : 'APK install failed: $name');
+      _notify();
+      return AdbCommandResult(
+        ok: ok,
+        exitCode: res.exitCode,
+        stdout: out,
+        stderr: err,
+      );
+    } catch (error) {
+      return AdbCommandResult(
+        ok: false,
+        exitCode: -1,
+        stdout: '',
+        stderr: error.toString(),
+      );
+    }
+  }
+
+  /// Sends escaped ASCII text to the focused Android input field.
+  Future<AdbCommandResult> sendInputText(String text) async {
+    if (_state != EmulatorState.running) {
+      return const AdbCommandResult(
+        ok: false,
+        exitCode: -1,
+        stdout: '',
+        stderr: 'Emulator must be Running to send text.',
+      );
+    }
+    if (text.isEmpty) {
+      return const AdbCommandResult(
+        ok: false,
+        exitCode: -1,
+        stdout: '',
+        stderr: 'Text cannot be empty.',
+      );
+    }
+
+    try {
+      final escaped = escapeAdbInputText(text);
+      final res = await Process.run(
+        paths.adbExecutablePath,
+        <String>['-s', _activeSerial, 'shell', 'input', 'text', escaped],
+        runInShell: false,
+      ).timeout(const Duration(seconds: 10));
+      final ok = res.exitCode == 0;
+      _recordEvent(ok ? 'Sent input text (${text.length} chars)' : 'Send text failed');
+      _notify();
+      return AdbCommandResult(
+        ok: ok,
+        exitCode: res.exitCode,
+        stdout: res.stdout.toString(),
+        stderr: res.stderr.toString(),
+      );
+    } catch (error) {
+      return AdbCommandResult(
+        ok: false,
+        exitCode: -1,
+        stdout: '',
+        stderr: error.toString(),
+      );
+    }
+  }
+
+  /// Opens a native Windows file picker for `.apk` selection (zero pub packages).
+  Future<String?> pickLocalApkPath() async {
+    try {
+      final res = await Process.run(
+        'powershell.exe',
+        const <String>[
+          '-NoProfile',
+          '-Sta',
+          '-Command',
+          'Add-Type -AssemblyName System.Windows.Forms; '
+              '\$d = New-Object System.Windows.Forms.OpenFileDialog; '
+              '\$d.Filter = "Android Package (*.apk)|*.apk|All files (*.*)|*.*"; '
+              '\$d.Title = "Select APK to Install"; '
+              'if (\$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { '
+              'Write-Output \$d.FileName }',
+        ],
+        runInShell: false,
+      ).timeout(const Duration(seconds: 60));
+      if (res.exitCode != 0) return null;
+      final selected = res.stdout.toString().trim();
+      return selected.isEmpty ? null : selected;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Ensures closing the workbench never leaves orphaned emulator processes.
   Future<void> shutdownForExit() async {
     _stopHealthMonitor();
     await screenStream.stop();
+    await telemetryService.stop();
+    await logcatService.stop();
     if (_state == EmulatorState.starting ||
         _state == EmulatorState.booting ||
         _state == EmulatorState.running) {
@@ -568,6 +762,9 @@ class EmulatorProcessService extends ChangeNotifier {
     _operationGeneration++;
     _stopHealthMonitor();
     screenStream.dispose();
+    telemetryService.dispose();
+    logcatService.dispose();
+    checkpointService.dispose();
     unawaited(consoleClient.dispose());
     super.dispose();
   }

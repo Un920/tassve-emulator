@@ -144,9 +144,22 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
   - `AdbFramebufferClient` remains in `screen_stream_service.dart` as fallback/diagnostic transport; `ScreenStreamSource.transportLabel` drives status strip (`Live (VNC) • 240×320 • XX.X fps`) and `ToolsTab`.
 - **Verified gates:** `flutter analyze` (0 issues), `flutter test` (`31/31` passed), `flutter build windows --debug` (succeeded), live active-motion E2E (`VNC_FRAME0=240x320 nonBlack=94.4%`, `VNC_IDLE_CHECK=decodedDelta:0`, `VNC_UNLOCK_DIFF=68.37%`, `VNC_ACTIVE_3S=decoded:78 avgFps:25.85 liveFps:28.51 capMs:0.70 decodeMs:0.88`, valid `240x320` PNG `48,439 bytes`, `MAIN_WINDOW_HANDLE=0`, `ORPHAN_EMU=NONE`).
 
-## 9. Exact Next Atomic Step (M2.3)
+## 9. Completed in M2.3 (Live 1 Hz Telemetry, Filterable Logcat, Checkpoints UI & Tools — Milestone 2 COMPLETE)
 
-1. Build a single persistent 1 Hz ADB telemetry pipe feeding live Dashboard gauges/sparklines (CPU `/proc/stat`, RAM `/proc/meminfo` + `dumpsys meminfo` with `70 MB` virtual GPU reserve marker, and storage `df`).
-2. Implement filterable live `adb -s <serial> logcat` streaming in `LogcatTab` (level chips, search, tag filter, clear/export).
-3. Wire `CheckpointsTab` directly to `scripts/checkpoint_avd.ps1` (`list` / `save` / `restore`) with offline emulator guard.
-4. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `pubspec.yaml` dependency-free.
+- **Persistent 1 Hz telemetry (`emulator-ui/lib/services/telemetry_service.dart`):**
+  - Single persistent `adb -s <serial> shell` loop using pure Bourne `case` syntax, `read -r line < /proc/stat`, `cat /proc/meminfo`, and plain `df` every 5s (avoids per-second `adb` forking and Android 4.0.3 `mksh` `[` quirks).
+  - ICS memory math (no `MemAvailable`): `activeUsedMb = max(0, (MemTotal - MemFree - Buffers - Cached) / 1024)`, `cachedMb = (Cached + Buffers) / 1024`, `freeMb = MemFree / 1024`, `reservedGapMb = max(0, totalMb - 270)`.
+  - Drives live 2×2 `DashboardTab`: `Live • 1 Hz` pill, CPU radial gauge + 60s `CustomPainter` sparkline, RAM radial gauge with aligned `270 MB` ceiling tick + orange `70 MB` reserve (amber `>= 230 MB`, red `>= 270 MB`), live Storage bars, and real-time Active Session (live VNC FPS + `mm:ss` uptime).
+- **Filterable Logcat (`emulator-ui/lib/services/logcat_service.dart`, `lib/ui/tabs/logcat_tab.dart`):**
+  - Streams `adb -s <serial> logcat -v threadtime` (no `-T` on API 15), 3,000-line bounded queue, 50 ms coalesced notifications, `V/D/I/W/E` level filter, search box, Pause/Resume, Auto-scroll, Clear View + `logcat -c`, click-to-copy, and export to `..\artifacts\logs\logcat_YYYYMMDD_HHMMSS.txt`.
+- **Checkpoints UI (`emulator-ui/lib/services/checkpoint_service.dart`, `lib/ui/tabs/checkpoints_tab.dart`):**
+  - Scans `..\artifacts\checkpoints\`, validates `metadata.json` SHA256 manifests, wires Save/Restore/Delete to `scripts\checkpoint_avd.ps1` (clean stop before save/restore, `m1_clean` protected).
+- **Tools Tab (`emulator-ui/lib/ui/tabs/workspace_tabs.dart`):**
+  - Keeps QEMU Console Ping, Hardware Keys table, and 1-Click Screenshot; adds **Install APK** (native PowerShell OpenFileDialog + `adb -s <serial> install -r`) and **Send Text** (escaped ASCII via `adb -s <serial> shell input text`).
+- **Verified gates:** `flutter analyze` (0 issues), `flutter test` (`41/41` passed), `flutter build windows --debug` (succeeded), live E2E (`7` 1 Hz ticks, CPU `2.0% -> 46.6%` on Menu key, 4/4 `df` mounts, `697/697` parsed `threadtime` logcat lines, `m1_clean` `22.28 MB` SHA256 manifest valid, `ORPHAN_EMU=NONE`, `LEAKED_ADB=NONE`).
+
+## 10. Exact Next Atomic Step (M3.1)
+
+1. Inspect the XDA `broadcomCM` CM9 Beta 5.1 MTD base ZIP (read-only) and draft the concrete M3 under-the-hood optimization blueprint: debloat list, LowMemoryKiller & Dalvik tuning (`dalvik.vm.heapsize`, `heapgrowthlimit`), updated CA certificates, static ARMv6 TLS 1.3 local proxy, and `/sd-ext` offloading.
+2. Add an automated ARMv6 + VFP instruction verification gate checking every native binary/library for zero ARMv7/NEON instructions.
+3. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.

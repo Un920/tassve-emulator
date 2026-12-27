@@ -1,6 +1,6 @@
 # Project Status — TassVE Modern
 
-Last updated: 2026-12-27 (Milestone 2.2b complete — headless QEMU1 VNC RFB 3.8 high-FPS screen stream)
+Last updated: 2026-12-27 (Milestone 2 COMPLETE — M2.3 live 1 Hz telemetry dashboard, filterable logcat, checkpoints UI & tools)
 
 ## Target Hardware Specifications
 
@@ -49,7 +49,7 @@ Last updated: 2026-12-27 (Milestone 2.2b complete — headless QEMU1 VNC RFB 3.8
 - [x] **Gate:** Cold boot time (`39.2 s`), RAM (`MemTotal 341,560 kB` / `MemFree 146,240 kB` / `Cached 87,308 kB` / `Total PSS 129,410 kB`), `/system` (`161M/775M`), `/data` (`6M/174M`), `/cache` (`1M/64M`), `/mnt/sdcard` (`24K/509M`), `dalvik.vm.heapsize=64m`, idle CPU (`9%` in `top`), and validated `240x320` PNG screenshot captured from unmodified baseline AVD.
 - [x] **Gate:** Baseline Metrics table below populated, M2 interface spec documented in [docs/baseline_m1.md](docs/baseline_m1.md), and clean disk checkpoint `m1_clean` (`22.28 MB`) saved via `scripts/checkpoint_avd.ps1`.
 
-### M2 — Material 3 Desktop Emulator Workbench (IN PROGRESS — M2.2b COMPLETE)
+### M2 — Material 3 Desktop Emulator Workbench (COMPLETE)
 
 - [x] **M2.1 — Workbench Shell, Theme Engine & QEMU Control Plane (COMPLETE):**
   - Windows-only Flutter `3.50.3` Material 3 app (`tassve_workbench`) scaffolded in `emulator-ui/` (default Dark mode, `#8E16DE` purple seed, animated Dark/Light + 6 curated swatches + custom 6-digit hex picker, compact `NavigationRail`, always-pinned GT-S5570I phone stage with `2x`/`3x` clamped `3:4` viewport, 4 workspace tabs with `AnimatedSwitcher`).
@@ -92,7 +92,15 @@ Last updated: 2026-12-27 (Milestone 2.2b complete — headless QEMU1 VNC RFB 3.8
     - Pure Dart RFB 3.8 client (`VncScreenStreamClient`) supporting `Raw` (`RGBX32` LE with forced alpha `255`, `RGB565` LE, generic true-color), `CopyRect` (overlap-safe), `DesktopSize`, pipelined incremental requests, idle FPS decay timer, automatic reconnect, and strict `ui.Image.dispose()` hygiene. Kept `AdbFramebufferClient` as fallback/diagnostic transport.
     - Set `VncScreenStreamClient` as default in `EmulatorProcessService`; status strip now shows `Live (VNC) • 240×320 • XX.X fps`.
   - **Gates passed:** `flutter analyze` (`No issues found!`), `flutter test` (`31/31` passed), `flutter build windows --debug` (succeeded), live active-motion E2E (`VNC_FRAME0=240x320 nonBlack=94.4%`, `VNC_IDLE_CHECK=decodedDelta:0`, `VNC_UNLOCK_DIFF=68.37%`, `VNC_ACTIVE_3S=decoded:78 avgFps:25.85 liveFps:28.51 capMs:0.70 decodeMs:0.88`, valid `240x320` PNG `48,439 bytes`, `MAIN_WINDOW_HANDLE=0`, `ORPHAN_EMU=NONE`).
-- [ ] **M2.3 — Live Telemetry, Logcat & Checkpoints UI (PENDING):** Live CPU/RAM/storage stats, filtered `logcat` stream, and checkpoint save/restore controls.
+- [x] **M2.3 — Live Telemetry, Logcat & Checkpoints UI (COMPLETE — Milestone 2 COMPLETE):**
+  - **Single persistent 1 Hz telemetry pipe (`emulator-ui/lib/services/telemetry_service.dart`):**
+    - One persistent `adb -s <serial> shell` loop using pure Bourne `case` syntax, `read -r line < /proc/stat`, `cat /proc/meminfo`, and plain `df` every 5s (zero per-second `adb` forking; zero `[`/`test`/`$((...))` quirks on Android 4.0.3 `mksh`).
+    - Linux 2.6 / ICS parsers (`TelemetryParser`): delta `/proc/stat` CPU (`totalBusyPct`, `userPct`, `systemPct`, `idlePct` clamped `0..100`), `/proc/meminfo` without `MemAvailable` (`activeUsedMb = MemTotal - MemFree - Buffers - Cached`), and Toolbox `df` (`K`/`M`/`G` units).
+  - **Live 2×2 `DashboardTab`:** Top-right live pill (`Live • 1 Hz`), animated CPU radial gauge + `CustomPainter` 60s rolling sparkline, RAM radial gauge preserving aligned `270 MB` ceiling tick + orange `70 MB` reserve (dynamic amber `>= 230 MB` / red `>= 270 MB` arc tint), live Storage bars (`/system`, `/data`, `/cache`, `/mnt/sdcard`), and real-time Active Session (State, live VNC FPS, `mm:ss` uptime, boot time, serial, QEMU console).
+  - **Filterable `LogcatTab` (`lib/services/logcat_service.dart`, `lib/ui/tabs/logcat_tab.dart`):** Persistent `adb -s <serial> logcat -v threadtime` (no `-T` on API 15), bounded 3,000-line queue, 50 ms coalesced updates, `V/D/I/W/E` level filter, tag/keyword search, Pause/Resume, Auto-scroll, Clear View + `logcat -c`, click-to-copy, and Export to `..\artifacts\logs\logcat_YYYYMMDD_HHMMSS.txt`.
+  - **Checkpoints UI (`lib/services/checkpoint_service.dart`, `lib/ui/tabs/checkpoints_tab.dart`):** Scans `..\artifacts\checkpoints\`, validates `metadata.json` SHA256 manifests, wires Save/Restore/Delete to `scripts\checkpoint_avd.ps1` (cleanly stops emulator if running, protects `m1_clean`).
+  - **Tools utilities (`ToolsTab`):** Kept QEMU Console Ping, Hardware Keys table, and 1-Click Screenshot; added **Install APK** (`Browse` via PowerShell OpenFileDialog + `adb -s <serial> install -r`) and **Send Text** (escaped ASCII via `adb -s <serial> shell input text`).
+  - **Gates passed:** `flutter analyze` (`No issues found!`), `flutter test` (`41/41` passed), `flutter build windows --debug` (succeeded), live E2E (`7` consecutive 1 Hz ticks; CPU reacted `2.0% -> 46.6%` on Menu key; `mem=102.5–102.9/333.6M free:144.4–145.6M cache:85.5–86.5M`; `DF_LIVE` 4/4 mounts; `LOGCAT_LIVE: total=697 threadtime=697 warnPlus=275`; `CHECKPOINT_LIVE: m1_clean (22.28 MB) manifestValid=true protected=true`; `ORPHAN_EMU=NONE`, `LEAKED_ADB=NONE`).
 
 ### M3 — Under-the-Hood Optimization (PENDING)
 
@@ -136,3 +144,4 @@ Last updated: 2026-12-27 (Milestone 2.2b complete — headless QEMU1 VNC RFB 3.8
 | 2026-12-27 | **M2.1 Flutter `material_ui` & QEMU1 `EV_SYN:0:0` key events** | Flutter `3.50.3` scaffolds Material 3 via `package:material_ui/material_ui.dart`; kept zero extra runtime packages. Live QEMU1 `event codes EV_SYN` defines no string aliases (`EV_SYN:SYN_REPORT:0` fails with `KO:`), so `QemuConsoleClient` sends `EV_KEY:<name>:<0|1> EV_SYN:0:0` for all 6 verified GT-S5570I keys (`0–1 ms` latency). |
 | 2026-12-27 | **M2.2 ADB native `framebuffer:` + QEMU1 `BTN_TOUCH` input** | ADB `framebuffer:` returns v1 52-byte RGB565 `240x320` frames at `6.14 fps` (probe) / `4.82–5.49 fps` (Dart client) with no ack byte and no double-buffer tearing, beating `dd` polling cleanly. QEMU1 touch uses `EV_ABS:ABS_X/Y` + `EV_KEY:BTN_TOUCH:1/0` + `EV_SYN:0:0` over serialized TCP `:5554` (`tcpNoDelay`). Screenshots encode directly from live `ui.Image` to PNG in `..\artifacts\screenshots\`. |
 | 2026-12-27 | **M2.2b Headless QEMU1 VNC RFB 3.8 + `-gpu off`** | ADB `framebuffer:` topped out at ~5 FPS (`163 ms` guest transport). Benchmarked headless QEMU1 `-qemu -vnc 127.0.0.1:0` (RFB 3.8, `25.85–28.51 fps` active, `0.70 ms` capture + `0.88 ms` decode, zero stray windows) vs off-screen Win32 capture (4+ stray windows/popups, DPI-scaled `192x256`). Kept `-gpu off` because `swiftshader_indirect` and `host` bypassed `goldfish_fb` (`0.0%` non-black on VNC). |
+| 2026-12-27 | **M2.3 Single persistent Bourne-shell 1 Hz telemetry + no-`-T` logcat** | Android 4.0.3 `/system/bin/sh` silently skipped `[ $i -eq 0 ]` inside the persistent loop; switching to pure Bourne `case` syntax + `read -r line < /proc/stat` + plain `df` delivered all 4 mounts immediately on tick 1 without per-second `adb` forking. API 15 `logcat` lacks `-T`, so `LogcatService` streams `logcat -v threadtime` with a 3,000-line bounded queue and 50 ms UI coalescing. |

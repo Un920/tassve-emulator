@@ -7,6 +7,7 @@ import '../../services/emulator_process_service.dart';
 import '../../services/qemu_console_client.dart';
 import '../../services/screen_stream_service.dart';
 import '../../services/screenshot_service.dart';
+import '../../services/telemetry_service.dart';
 import '../widgets/phone_stage.dart';
 
 class _TabHeader extends StatelessWidget {
@@ -132,6 +133,7 @@ class _RadialArcGauge extends StatelessWidget {
     required this.value,
     required this.centerLabel,
     required this.centerSublabel,
+    this.activeColorOverride,
     this.secondaryMarker,
     this.secondaryColor,
   });
@@ -139,6 +141,7 @@ class _RadialArcGauge extends StatelessWidget {
   final double value;
   final String centerLabel;
   final String centerSublabel;
+  final Color? activeColorOverride;
   final double? secondaryMarker;
   final Color? secondaryColor;
 
@@ -147,6 +150,7 @@ class _RadialArcGauge extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final clamped = value.clamp(0.0, 1.0);
+    final activeColor = activeColorOverride ?? scheme.primary;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -159,7 +163,7 @@ class _RadialArcGauge extends StatelessWidget {
         return Center(
           child: TweenAnimationBuilder<double>(
             tween: Tween<double>(begin: 0, end: clamped),
-            duration: const Duration(milliseconds: 700),
+            duration: const Duration(milliseconds: 500),
             curve: Curves.easeOutCubic,
             builder: (context, animatedValue, _) {
               return SizedBox(
@@ -170,8 +174,8 @@ class _RadialArcGauge extends StatelessWidget {
                     value: animatedValue,
                     strokeWidth: strokeWidth,
                     trackColor: scheme.primary.withValues(alpha: 0.14),
-                    activeColor: scheme.primary,
-                    glowColor: scheme.primary.withValues(alpha: 0.35),
+                    activeColor: activeColor,
+                    glowColor: activeColor.withValues(alpha: 0.35),
                     secondaryMarker: secondaryMarker,
                     secondaryColor: secondaryColor ?? scheme.tertiary,
                   ),
@@ -434,31 +438,99 @@ class DashboardTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final telemetry = emulatorService.telemetryService;
+    final merged = Listenable.merge(<Listenable>[emulatorService, telemetry]);
+
     return ListenableBuilder(
-      listenable: emulatorService,
+      listenable: merged,
       builder: (context, _) {
+        final telStatus = telemetry.status;
+        final isLive = telStatus == TelemetryStatus.live;
+        final pillColor = isLive
+            ? const Color(0xFF10B981)
+            : (telStatus == TelemetryStatus.connecting
+                ? const Color(0xFFF59E0B)
+                : Theme.of(context).colorScheme.outline);
+
         return Padding(
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const _TabHeader(
-                title: 'Dashboard',
-                subtitle: 'M1.3 baseline telemetry • Live charts in M2.3',
-                badge: 'M2.3 Preview',
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Dashboard',
+                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          isLive
+                              ? 'Single persistent 1 Hz ADB telemetry pipe'
+                              : 'M1.3 baseline telemetry • Boot emulator for live stream',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: pillColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: pillColor.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: pillColor,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          telStatus.label,
+                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                color: pillColor,
+                                fontWeight: FontWeight.w700,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
               Expanded(
                 child: Column(
                   children: [
                     // Top row: CPU Load + RAM Budget
-                    const Expanded(
+                    Expanded(
                       flex: 58,
                       child: Row(
                         children: [
-                          Expanded(child: _CpuLoadCard()),
-                          SizedBox(width: 12),
-                          Expanded(child: _RamBudgetCard()),
+                          Expanded(child: _CpuLoadCard(telemetry: telemetry)),
+                          const SizedBox(width: 12),
+                          Expanded(child: _RamBudgetCard(telemetry: telemetry)),
                         ],
                       ),
                     ),
@@ -468,7 +540,7 @@ class DashboardTab extends StatelessWidget {
                       flex: 42,
                       child: Row(
                         children: [
-                          const Expanded(child: _StorageCard()),
+                          Expanded(child: _StorageCard(telemetry: telemetry)),
                           const SizedBox(width: 12),
                           Expanded(
                             child: _ActiveSessionCard(
@@ -489,13 +561,79 @@ class DashboardTab extends StatelessWidget {
   }
 }
 
+class _CpuSparklinePainter extends CustomPainter {
+  const _CpuSparklinePainter({
+    required this.samples,
+    required this.lineColor,
+    required this.fillColor,
+  });
+
+  final List<double> samples;
+  final Color lineColor;
+  final Color fillColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (samples.length < 2) return;
+    final path = Path();
+    final stepX = size.width / 59.0;
+    final startOffset = (60 - samples.length) * stepX;
+
+    for (var i = 0; i < samples.length; i++) {
+      final x = startOffset + (i * stepX);
+      final normalized = (samples[i] / 100.0).clamp(0.0, 1.0);
+      final y = size.height - (normalized * (size.height - 4)) - 2;
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+
+    final fillPath = Path.from(path)
+      ..lineTo(startOffset + ((samples.length - 1) * stepX), size.height)
+      ..lineTo(startOffset, size.height)
+      ..close();
+
+    final fillPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [fillColor.withValues(alpha: 0.35), fillColor.withValues(alpha: 0.02)],
+      ).createShader(Offset.zero & size);
+    canvas.drawPath(fillPath, fillPaint);
+
+    final linePaint = Paint()
+      ..color = lineColor
+      ..strokeWidth = 1.6
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(path, linePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CpuSparklinePainter oldDelegate) {
+    return oldDelegate.samples != samples || oldDelegate.lineColor != lineColor;
+  }
+}
+
 class _CpuLoadCard extends StatelessWidget {
-  const _CpuLoadCard();
+  const _CpuLoadCard({required this.telemetry});
+
+  final TelemetryService telemetry;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final cpu = telemetry.latestCpu;
+    final busyPct = cpu?.totalBusyPct ?? 9.0;
+    final userPct = cpu?.userPct ?? 6.0;
+    final sysPct = cpu?.systemPct ?? 3.0;
+    final idlePct = cpu?.idlePct ?? 91.0;
+    final isLive = cpu != null;
+    final history = telemetry.cpuHistory;
 
     return Card(
       child: Padding(
@@ -515,20 +653,20 @@ class _CpuLoadCard extends StatelessWidget {
                 ),
                 const Spacer(),
                 Text(
-                  'Baseline',
+                  isLive ? 'Live' : 'Baseline',
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.primary,
+                    color: isLive ? const Color(0xFF10B981) : scheme.primary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 4),
-            const Expanded(
+            Expanded(
               child: _RadialArcGauge(
-                value: 0.09,
-                centerLabel: '9%',
-                centerSublabel: 'busy • 91% idle',
+                value: (busyPct / 100.0).clamp(0.0, 1.0),
+                centerLabel: '${busyPct.round()}%',
+                centerSublabel: 'busy • ${idlePct.round()}% idle',
               ),
             ),
             const SizedBox(height: 6),
@@ -548,29 +686,28 @@ class _CpuLoadCard extends StatelessWidget {
               children: [
                 _BreakdownPill(
                   label: 'Usr',
-                  value: '6%',
+                  value: '${userPct.round()}%',
                   dotColor: scheme.primary,
                 ),
                 const SizedBox(width: 6),
                 _BreakdownPill(
                   label: 'Sys',
-                  value: '3%',
+                  value: '${sysPct.round()}%',
                   dotColor: scheme.tertiary,
                 ),
                 const SizedBox(width: 6),
                 _BreakdownPill(
                   label: 'Idle',
-                  value: '91%',
+                  value: '${idlePct.round()}%',
                   dotColor: scheme.outline,
                 ),
               ],
             ),
             const SizedBox(height: 7),
-            // Reserved mini sparkline strip for M2.3 (same height as RAM note)
             Container(
               height: 28,
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
                 color: scheme.surfaceContainerLowest.withValues(alpha: 0.8),
                 borderRadius: BorderRadius.circular(8),
@@ -578,28 +715,36 @@ class _CpuLoadCard extends StatelessWidget {
                   color: scheme.primary.withValues(alpha: 0.22),
                 ),
               ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.show_chart,
-                    size: 14,
-                    color: scheme.primary,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'M2.3 /proc/stat live sparkline',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontFamily: 'Consolas',
-                        fontSize: 11,
-                        color: scheme.onSurfaceVariant,
+              child: history.length >= 2
+                  ? CustomPaint(
+                      painter: _CpuSparklinePainter(
+                        samples: history,
+                        lineColor: scheme.primary,
+                        fillColor: scheme.primary,
                       ),
+                    )
+                  : Row(
+                      children: [
+                        Icon(
+                          Icons.show_chart,
+                          size: 14,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Waiting for /proc/stat 60s history…',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontFamily: 'Consolas',
+                              fontSize: 11,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
             ),
           ],
         ),
@@ -609,13 +754,26 @@ class _CpuLoadCard extends StatelessWidget {
 }
 
 class _RamBudgetCard extends StatelessWidget {
-  const _RamBudgetCard();
+  const _RamBudgetCard({required this.telemetry});
+
+  final TelemetryService telemetry;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     const amberReserve = Color(0xFFF59E0B);
+
+    final mem = telemetry.latestMemory;
+    final usedMb = mem?.activeUsedMb ?? 126.0;
+    final freeMb = mem?.freeMb ?? 143.0;
+    final cachedMb = mem?.cachedMb ?? 85.0;
+    final rsvMb = mem?.reservedGapMb ?? 70.0;
+    final totalMb = mem?.totalMb ?? RadialGaugeGeometry.ramTotalMb;
+
+    final Color activeArcColor = usedMb >= MemorySnapshot.hardwareCapMb
+        ? scheme.error
+        : (usedMb >= 230.0 ? amberReserve : scheme.primary);
 
     return Card(
       child: Padding(
@@ -637,30 +795,31 @@ class _RamBudgetCard extends StatelessWidget {
                 Text(
                   '270 MB cap',
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.primary,
+                    color: activeArcColor,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 4),
-            const Expanded(
+            Expanded(
               child: _RadialArcGauge(
-                value: 126 / RadialGaugeGeometry.ramTotalMb,
-                centerLabel: '126 MB',
-                centerSublabel: 'PSS / 270 cap',
+                value: (usedMb / RadialGaugeGeometry.ramTotalMb).clamp(0.0, 1.0),
+                centerLabel: '${usedMb.round()} MB',
+                centerSublabel: 'used / 270 cap',
+                activeColorOverride: activeArcColor,
                 secondaryMarker: RadialGaugeGeometry.ramCapFraction,
                 secondaryColor: amberReserve,
               ),
             ),
             const SizedBox(height: 6),
-            const Row(
+            Row(
               children: [
-                _SpecChip('QEMU 340M'),
-                SizedBox(width: 5),
-                _SpecChip('HW 270M'),
-                SizedBox(width: 5),
-                _SpecChip('Rsv 70M'),
+                _SpecChip('QEMU ${totalMb.round()}M'),
+                const SizedBox(width: 5),
+                const _SpecChip('HW 270M'),
+                const SizedBox(width: 5),
+                _SpecChip('Rsv ${rsvMb.round()}M'),
               ],
             ),
             const SizedBox(height: 7),
@@ -668,25 +827,24 @@ class _RamBudgetCard extends StatelessWidget {
               children: [
                 _BreakdownPill(
                   label: 'Free',
-                  value: '143M',
+                  value: '${freeMb.round()}M',
                   dotColor: scheme.primary,
                 ),
                 const SizedBox(width: 6),
                 _BreakdownPill(
                   label: 'Cache',
-                  value: '85M',
+                  value: '${cachedMb.round()}M',
                   dotColor: scheme.secondary,
                 ),
                 const SizedBox(width: 6),
-                const _BreakdownPill(
+                _BreakdownPill(
                   label: 'Rsv',
-                  value: '70M',
+                  value: '${rsvMb.round()}M',
                   dotColor: amberReserve,
                 ),
               ],
             ),
             const SizedBox(height: 7),
-            // Concise single-line strip matching CPU sparkline strip height
             Container(
               height: 28,
               width: double.infinity,
@@ -729,11 +887,46 @@ class _RamBudgetCard extends StatelessWidget {
 }
 
 class _StorageCard extends StatelessWidget {
-  const _StorageCard();
+  const _StorageCard({required this.telemetry});
+
+  final TelemetryService telemetry;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final livePartitions = telemetry.storagePartitions;
+    final rows = livePartitions.isNotEmpty
+        ? livePartitions
+            .map(
+              (p) => _StorageRow(
+                mount: p.mount,
+                usage: '${p.usedLabel} / ${p.totalLabel}  (${p.percent}%)',
+                fraction: p.fraction,
+              ),
+            )
+            .toList()
+        : const <Widget>[
+            _StorageRow(
+              mount: '/system',
+              usage: '161M / 775M  (21%)',
+              fraction: 161 / 775,
+            ),
+            _StorageRow(
+              mount: '/data',
+              usage: '6M / 174M  (3%)',
+              fraction: 6 / 174,
+            ),
+            _StorageRow(
+              mount: '/cache',
+              usage: '1M / 64M  (2%)',
+              fraction: 1 / 64,
+            ),
+            _StorageRow(
+              mount: '/mnt/sdcard',
+              usage: '24K / 509M  (<1%)',
+              fraction: 0.015,
+            ),
+          ];
 
     return Card(
       child: Padding(
@@ -754,31 +947,10 @@ class _StorageCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
-            const Expanded(
+            Expanded(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _StorageRow(
-                    mount: '/system',
-                    usage: '161M / 775M  (21%)',
-                    fraction: 161 / 775,
-                  ),
-                  _StorageRow(
-                    mount: '/data',
-                    usage: '6M / 174M  (3%)',
-                    fraction: 6 / 174,
-                  ),
-                  _StorageRow(
-                    mount: '/cache',
-                    usage: '1M / 64M  (2%)',
-                    fraction: 1 / 64,
-                  ),
-                  _StorageRow(
-                    mount: '/mnt/sdcard',
-                    usage: '24K / 509M  (<1%)',
-                    fraction: 0.015,
-                  ),
-                ],
+                children: rows,
               ),
             ),
           ],
@@ -788,10 +960,33 @@ class _StorageCard extends StatelessWidget {
   }
 }
 
-class _ActiveSessionCard extends StatelessWidget {
+class _ActiveSessionCard extends StatefulWidget {
   const _ActiveSessionCard({required this.emulatorService});
 
   final EmulatorProcessService emulatorService;
+
+  @override
+  State<_ActiveSessionCard> createState() => _ActiveSessionCardState();
+}
+
+class _ActiveSessionCardState extends State<_ActiveSessionCard> {
+  Timer? _uptimeTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _uptimeTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && widget.emulatorService.runningSince != null) {
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _uptimeTimer?.cancel();
+    super.dispose();
+  }
 
   Color _statusPillColor(BuildContext context, EmulatorState state) {
     final scheme = Theme.of(context).colorScheme;
@@ -809,269 +1004,137 @@ class _ActiveSessionCard extends StatelessWidget {
     }
   }
 
+  String _formatUptime(DateTime? since) {
+    if (since == null) return '—';
+    final d = DateTime.now().difference(since);
+    final mm = d.inMinutes.toString().padLeft(2, '0');
+    final ss = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$mm:$ss';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final state = emulatorService.state;
-    final statusColor = _statusPillColor(context, state);
-    final bootDuration = emulatorService.lastBootDuration;
-    final bootText = bootDuration == null
-        ? '39.2 s (M1.3)'
-        : '${(bootDuration.inMilliseconds / 1000).toStringAsFixed(1)} s';
+    final svc = widget.emulatorService;
+    final merged = Listenable.merge(<Listenable>[svc, svc.screenStream]);
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    return ListenableBuilder(
+      listenable: merged,
+      builder: (context, _) {
+        final state = svc.state;
+        final statusColor = _statusPillColor(context, state);
+        final bootDuration = svc.lastBootDuration;
+        final bootText = bootDuration == null
+            ? '39.2 s (M1.3)'
+            : '${(bootDuration.inMilliseconds / 1000).toStringAsFixed(1)} s';
+        final stream = svc.screenStream;
+        final fpsText = stream.status == ScreenStreamStatus.streaming
+            ? '${stream.transportLabel} • ${stream.metrics.fps.toStringAsFixed(1)} fps'
+            : stream.status.label;
+
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const _CardIconBadge(icon: Icons.hub_outlined),
-                const SizedBox(width: 8),
-                Text(
-                  'Active Session',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+                Row(
+                  children: [
+                    const _CardIconBadge(icon: Icons.hub_outlined),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Active Session',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'State',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 13,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: statusColor.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: statusColor.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Text(
+                              state.label,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: statusColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Divider(
+                        height: 1,
+                        color: scheme.outlineVariant.withValues(alpha: 0.35),
+                      ),
+                      _KeyValueLine(
+                        label: 'Display Stream',
+                        value: fpsText,
+                      ),
+                      Divider(
+                        height: 1,
+                        color: scheme.outlineVariant.withValues(alpha: 0.35),
+                      ),
+                      _KeyValueLine(
+                        label: 'Uptime / Boot',
+                        value: '${_formatUptime(svc.runningSince)}  •  $bootText',
+                      ),
+                      Divider(
+                        height: 1,
+                        color: scheme.outlineVariant.withValues(alpha: 0.35),
+                      ),
+                      _KeyValueLine(
+                        label: 'ADB Serial',
+                        value: svc.activeSerial,
+                      ),
+                      Divider(
+                        height: 1,
+                        color: scheme.outlineVariant.withValues(alpha: 0.35),
+                      ),
+                      _KeyValueLine(
+                        label: 'QEMU Console',
+                        value: '127.0.0.1:${svc.consolePort} '
+                            '(${svc.isConsoleReachable ? 'Online' : 'Idle'})',
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'State',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontSize: 13,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: statusColor.withValues(alpha: 0.45),
-                          ),
-                        ),
-                        child: Text(
-                          state.label,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: statusColor,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  Divider(
-                    height: 1,
-                    color: scheme.outlineVariant.withValues(alpha: 0.35),
-                  ),
-                  _KeyValueLine(
-                    label: 'ADB Serial',
-                    value: emulatorService.activeSerial,
-                  ),
-                  Divider(
-                    height: 1,
-                    color: scheme.outlineVariant.withValues(alpha: 0.35),
-                  ),
-                  _KeyValueLine(
-                    label: 'QEMU Console',
-                    value: '127.0.0.1:${emulatorService.consolePort} '
-                        '(${emulatorService.isConsoleReachable ? 'Online' : 'Idle'})',
-                  ),
-                  Divider(
-                    height: 1,
-                    color: scheme.outlineVariant.withValues(alpha: 0.35),
-                  ),
-                  _KeyValueLine(
-                    label: 'Last Boot',
-                    value: bootText,
-                  ),
-                  Divider(
-                    height: 1,
-                    color: scheme.outlineVariant.withValues(alpha: 0.35),
-                  ),
-                  const _KeyValueLine(
-                    label: 'Display Spec',
-                    value: '240×320 @ 120 dpi',
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
 
-/// Tab 2: Logcat (M2.3 preview placeholder).
-class LogcatTab extends StatelessWidget {
-  const LogcatTab({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const _TabHeader(
-            title: 'Logcat',
-            subtitle: 'Filtered live ADB logcat streaming lands in Milestone 2.3.',
-            badge: 'M2.3 Preview',
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: ['V', 'D', 'I', 'W', 'E']
-                .map(
-                  (level) => FilterChip(
-                    label: Text(level),
-                    selected: level == 'W' || level == 'E',
-                    onSelected: null,
-                  ),
-                )
-                .toList(),
-          ),
-          const SizedBox(height: 14),
-          Card(
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerLowest,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Awaiting M2.3 adb -s <serial> logcat stream...',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontFamily: 'Consolas',
-                      color: scheme.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'I/SystemServer  (  102): Ready for live log streaming\n'
-                    'D/TassVE        (    0): Target API 15 (Android 4.0.4)\n'
-                    'W/Workbench     (    0): Search, tag filters & export in M2.3',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontFamily: 'Consolas',
-                      color: scheme.onSurfaceVariant,
-                      height: 1.55,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Tab 3: Checkpoints (M2.3 preview placeholder).
-class CheckpointsTab extends StatelessWidget {
-  const CheckpointsTab({
-    super.key,
-    required this.emulatorService,
-  });
-
-  final EmulatorProcessService emulatorService;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const _TabHeader(
-            title: 'Checkpoints',
-            subtitle: 'Offline SHA256-verified AVD disk checkpoints '
-                '(QEMU1 live snapshots are unsupported).',
-            badge: 'M2.3 Preview',
-          ),
-          const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const _CardIconBadge(icon: Icons.save_outlined),
-                      const SizedBox(width: 10),
-                      Text(
-                        'm1_clean',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        '22.28 MB',
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: scheme.primary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Baseline clean ICS checkpoint created via '
-                    'scripts\\checkpoint_avd.ps1. Save/Restore buttons will be '
-                    'wired directly in Milestone 2.3.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Script: ${emulatorService.paths.checkpointScriptPath}',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      fontFamily: 'Consolas',
-                      color: scheme.primary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Tab 4: Tools (Working QEMU Console Ping + EV_KEY table + M2.2/M2.3 previews).
+/// Tab 4: Tools (Working QEMU Console Ping + EV_KEY table + Screenshot + APK/Text).
 class ToolsTab extends StatefulWidget {
   const ToolsTab({
     super.key,
@@ -1085,7 +1148,22 @@ class ToolsTab extends StatefulWidget {
 }
 
 class _ToolsTabState extends State<ToolsTab> {
+  final TextEditingController _apkPathController = TextEditingController();
+  final TextEditingController _sendTextController = TextEditingController();
   bool _pinging = false;
+  bool _installingApk = false;
+  bool _sendingText = false;
+  String? _apkResult;
+  bool _apkOk = false;
+  String? _sendTextResult;
+  bool _sendTextOk = false;
+
+  @override
+  void dispose() {
+    _apkPathController.dispose();
+    _sendTextController.dispose();
+    super.dispose();
+  }
 
   Future<void> _handlePing() async {
     setState(() => _pinging = true);
@@ -1094,6 +1172,62 @@ class _ToolsTabState extends State<ToolsTab> {
     } finally {
       if (mounted) {
         setState(() => _pinging = false);
+      }
+    }
+  }
+
+  Future<void> _handleBrowseApk() async {
+    final picked = await widget.emulatorService.pickLocalApkPath();
+    if (picked != null && mounted) {
+      setState(() => _apkPathController.text = picked);
+    }
+  }
+
+  Future<void> _handleInstallApk() async {
+    setState(() {
+      _installingApk = true;
+      _apkResult = 'Installing APK...';
+    });
+    try {
+      final res =
+          await widget.emulatorService.installApk(_apkPathController.text);
+      if (mounted) {
+        setState(() {
+          _apkOk = res.ok;
+          _apkResult = res.combinedOutput.isEmpty
+              ? (res.ok ? 'Success' : 'Failed (exit ${res.exitCode})')
+              : res.combinedOutput;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _installingApk = false);
+      }
+    }
+  }
+
+  Future<void> _handleSendText() async {
+    final text = _sendTextController.text;
+    if (text.isEmpty) return;
+    setState(() => _sendingText = true);
+    try {
+      final res = await widget.emulatorService.sendInputText(text);
+      if (mounted) {
+        setState(() {
+          _sendTextOk = res.ok;
+          _sendTextResult = res.ok
+              ? 'Sent ${text.length} chars'
+              : (res.combinedOutput.isEmpty
+                  ? 'Failed (exit ${res.exitCode})'
+                  : res.combinedOutput);
+          if (res.ok) {
+            _sendTextController.clear();
+          }
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _sendingText = false);
       }
     }
   }
@@ -1116,9 +1250,9 @@ class _ToolsTabState extends State<ToolsTab> {
             children: [
               const _TabHeader(
                 title: 'Tools',
-                subtitle: 'Live QEMU1 console diagnostics, screen stream metrics '
-                    '& instant PNG screenshots.',
-                badge: 'M2.2 Live',
+                subtitle: 'QEMU1 diagnostics, VNC screenshots, APK install '
+                    '& ADB text injection.',
+                badge: 'M2.3 Live',
               ),
               const SizedBox(height: 16),
               Card(
@@ -1316,6 +1450,141 @@ class _ToolsTabState extends State<ToolsTab> {
                     ),
                   );
                 },
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const _CardIconBadge(icon: Icons.android_outlined),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Install APK (adb -s ${service.activeSerial} install -r)',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _apkPathController,
+                              decoration: InputDecoration(
+                                isDense: true,
+                                hintText: r'C:\path\to\app.apk',
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: _installingApk ? null : _handleBrowseApk,
+                            icon: const Icon(Icons.folder_open, size: 17),
+                            label: const Text('Browse'),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.icon(
+                            onPressed: _installingApk ? null : _handleInstallApk,
+                            icon: _installingApk
+                                ? const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.install_mobile, size: 17),
+                            label: const Text('Install'),
+                          ),
+                        ],
+                      ),
+                      if (_apkResult != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _apkResult!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontFamily: 'Consolas',
+                            color: _apkOk
+                                ? const Color(0xFF10B981)
+                                : scheme.error,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const _CardIconBadge(icon: Icons.text_fields),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Send Text (adb shell input text)',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _sendTextController,
+                              onSubmitted: (_) => unawaited(_handleSendText()),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                hintText: 'Type ASCII text to send to focused field…',
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.icon(
+                            onPressed: _sendingText ? null : _handleSendText,
+                            icon: const Icon(Icons.send, size: 17),
+                            label: const Text('Send'),
+                          ),
+                        ],
+                      ),
+                      if (_sendTextResult != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _sendTextResult!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontFamily: 'Consolas',
+                            color: _sendTextOk
+                                ? const Color(0xFF10B981)
+                                : scheme.error,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
               if (events.isNotEmpty) ...[
                 const SizedBox(height: 12),

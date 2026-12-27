@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/emulator_process_service.dart';
 import '../theme/theme_controller.dart';
+import 'tabs/checkpoints_tab.dart';
+import 'tabs/logcat_tab.dart';
 import 'tabs/workspace_tabs.dart';
 import 'widgets/phone_stage.dart';
 import 'widgets/theme_changer_panel.dart';
@@ -33,7 +35,10 @@ class _WorkbenchShellState extends State<WorkbenchShell> {
           emulatorService: widget.emulatorService,
         );
       case 1:
-        return const LogcatTab(key: ValueKey<int>(1));
+        return LogcatTab(
+          key: const ValueKey<int>(1),
+          emulatorService: widget.emulatorService,
+        );
       case 2:
         return CheckpointsTab(
           key: const ValueKey<int>(2),
