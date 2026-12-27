@@ -591,45 +591,62 @@ class _CpuLoadCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                const _CardIconBadge(icon: Icons.memory),
-                const SizedBox(width: 8),
-                Text(
-                  'CPU Load',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: const [
-                          _HeaderPill('BCM21553'),
-                          SizedBox(width: 4),
-                          _HeaderPill('ARMv6'),
-                          SizedBox(width: 4),
-                          _HeaderPill('1 Core'),
-                          SizedBox(width: 4),
-                          _HeaderPill('832 MHz'),
-                        ],
-                      ),
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    top: 24,
+                    child: LayoutBuilder(
+                      builder: (context, gaugeBox) {
+                        final sidePad = gaugeBox.maxWidth < 340 ? 52.0 : 12.0;
+                        return Padding(
+                          padding: EdgeInsets.symmetric(horizontal: sidePad),
+                          child: _RadialArcGauge(
+                            value: cpu == null
+                                ? 0.0
+                                : (busyPct / 100.0).clamp(0.0, 1.0),
+                            centerLabel:
+                                cpu == null ? '--' : '${busyPct.round()}%',
+                          ),
+                        );
+                      },
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Expanded(
-              child: _RadialArcGauge(
-                value: cpu == null ? 0.0 : (busyPct / 100.0).clamp(0.0, 1.0),
-                centerLabel: cpu == null ? '--' : '${busyPct.round()}%',
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const _CardIconBadge(icon: Icons.memory),
+                        const SizedBox(width: 8),
+                        Text(
+                          'CPU Load',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Positioned(
+                    top: 0,
+                    right: 0,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _HeaderPill('BCM21553'),
+                        SizedBox(height: 3),
+                        _HeaderPill('ARMv6'),
+                        SizedBox(height: 3),
+                        _HeaderPill('1 Core'),
+                        SizedBox(height: 3),
+                        _HeaderPill('832 MHz'),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 8),
@@ -733,63 +750,80 @@ class _RamBudgetCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                const _CardIconBadge(icon: Icons.developer_board),
-                const SizedBox(width: 8),
-                Text(
-                  'RAM Budget',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Tooltip(
-                  message:
-                      '70 MB GPU reserve (QEMU 340M floor vs 270M GT-S5570I hardware cap)',
-                  child: Icon(
-                    Icons.info_outline,
-                    size: 15,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.78),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _HeaderPill(qemuLabel),
-                          const SizedBox(width: 4),
-                          const _HeaderPill('HW 270M'),
-                          const SizedBox(width: 4),
-                          _HeaderPill(rsvLabel),
-                          const SizedBox(width: 4),
-                          _HeaderPill(
-                            '270 MB cap',
-                            colorOverride: activeArcColor,
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    top: 24,
+                    child: LayoutBuilder(
+                      builder: (context, gaugeBox) {
+                        final sidePad = gaugeBox.maxWidth < 340 ? 52.0 : 12.0;
+                        return Padding(
+                          padding: EdgeInsets.symmetric(horizontal: sidePad),
+                          child: _RadialArcGauge(
+                            value: mem == null
+                                ? 0.0
+                                : (usedMb / RadialGaugeGeometry.ramTotalMb)
+                                    .clamp(0.0, 1.0),
+                            centerLabel:
+                                mem == null ? '--' : '${usedMb.round()} MB',
+                            activeColorOverride: activeArcColor,
+                            cutoffMarker: RadialGaugeGeometry.ramCapFraction,
+                            cutoffColor: scheme.primary,
                           ),
-                        ],
-                      ),
+                        );
+                      },
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Expanded(
-              child: _RadialArcGauge(
-                value: mem == null
-                    ? 0.0
-                    : (usedMb / RadialGaugeGeometry.ramTotalMb).clamp(0.0, 1.0),
-                centerLabel: mem == null ? '--' : '${usedMb.round()} MB',
-                activeColorOverride: activeArcColor,
-                cutoffMarker: RadialGaugeGeometry.ramCapFraction,
-                cutoffColor: scheme.primary,
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const _CardIconBadge(icon: Icons.developer_board),
+                        const SizedBox(width: 8),
+                        Text(
+                          'RAM Budget',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Tooltip(
+                          message:
+                              '70 MB GPU reserve (QEMU 340M floor vs 270M GT-S5570I hardware cap)',
+                          child: Icon(
+                            Icons.info_outline,
+                            size: 15,
+                            color:
+                                scheme.onSurfaceVariant.withValues(alpha: 0.78),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _HeaderPill(qemuLabel),
+                        const SizedBox(height: 3),
+                        const _HeaderPill('HW 270M'),
+                        const SizedBox(height: 3),
+                        _HeaderPill(rsvLabel),
+                        const SizedBox(height: 3),
+                        _HeaderPill(
+                          '270 MB cap',
+                          colorOverride: activeArcColor,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 8),
