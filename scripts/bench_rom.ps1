@@ -297,6 +297,8 @@ $propNames = @(
     'ro.build.version.sdk',
     'ro.config.low_ram',
     'ro.kernel.android.checkjni',
+    'dalvik.vm.checkjni',
+    'sys.tassve.tuned',
     'dalvik.vm.heapstartsize',
     'dalvik.vm.heapgrowthlimit',
     'dalvik.vm.heapsize',
@@ -318,6 +320,24 @@ $lmkMinfree = (Sh $Serial 'cat /sys/module/lowmemorykiller/parameters/minfree').
 $lmkAdj = (Sh $Serial 'cat /sys/module/lowmemorykiller/parameters/adj').Trim()
 $vfsCachePressure = (Sh $Serial 'cat /proc/sys/vm/vfs_cache_pressure').Trim()
 $swappiness = (Sh $Serial 'cat /proc/sys/vm/swappiness').Trim()
+$dirtyRatio = (Sh $Serial 'cat /proc/sys/vm/dirty_ratio').Trim()
+$dirtyBgRatio = (Sh $Serial 'cat /proc/sys/vm/dirty_background_ratio').Trim()
+$schedMtd0 = (Sh $Serial 'cat /sys/block/mtdblock0/queue/scheduler').Trim()
+$schedMmc0 = (Sh $Serial 'cat /sys/block/mmcblk0/queue/scheduler').Trim()
+$dfSys = (Sh $Serial 'df /system').Trim()
+$sysUsed = ''
+$sysFree = ''
+foreach ($line in ($dfSys -split "`r?`n")) {
+    if ($line -match '^/system\s+\S+\s+(\S+)\s+(\S+)') {
+        $sysUsed = $Matches[1]
+        $sysFree = $Matches[2]
+        break
+    }
+}
+$checkJniRuntime = 'unknown'
+if ($bootLogcat -match 'CheckJNI is (ON|OFF)') {
+    $checkJniRuntime = $Matches[1]
+}
 $qwerty139 = ((Sh $Serial 'cat /system/usr/keylayout/qwerty.kl') -split "`r?`n" | Where-Object { $_ -match '^\s*key\s+139\b' }) -join ' | '
 $generic139 = ((Sh $Serial 'cat /system/usr/keylayout/Generic.kl') -split "`r?`n" | Where-Object { $_ -match '^\s*key\s+139\b' }) -join ' | '
 
@@ -378,6 +398,15 @@ $report = [pscustomobject]@{
         lmkAdj               = $lmkAdj
         vfsCachePressure     = $vfsCachePressure
         swappiness           = $swappiness
+        dirtyRatio           = $dirtyRatio
+        dirtyBackgroundRatio = $dirtyBgRatio
+        ioScheduler          = [pscustomobject]@{
+            mtdblock0 = $schedMtd0
+            mmcblk0   = $schedMmc0
+        }
+        systemUsed           = $sysUsed
+        systemFree           = $sysFree
+        checkJniRuntime      = $checkJniRuntime
         qwertyKey139         = $qwerty139
         genericKey139        = $generic139
         caCertCount          = $cacertCount
@@ -443,9 +472,11 @@ foreach ($lp in $crashScan.repeatedErrorLoops) {
 [void]$md.AppendLine("")
 [void]$md.AppendLine("## 4. Key Config & TLS Probes")
 [void]$md.AppendLine("- ``ro.config.low_ram`` = ``$($propsMap['ro.config.low_ram'])``")
-[void]$md.AppendLine("- ``ro.kernel.android.checkjni`` = ``$($propsMap['ro.kernel.android.checkjni'])``")
+[void]$md.AppendLine("- ``ro.kernel.android.checkjni`` = ``$($propsMap['ro.kernel.android.checkjni'])``  |  ``dalvik.vm.checkjni`` = ``$($propsMap['dalvik.vm.checkjni'])``  |  runtime CheckJNI: **$checkJniRuntime**")
 [void]$md.AppendLine("- Dalvik heap: start=``$($propsMap['dalvik.vm.heapstartsize'])``, growth=``$($propsMap['dalvik.vm.heapgrowthlimit'])``, size=``$($propsMap['dalvik.vm.heapsize'])``, target=``$($propsMap['dalvik.vm.heaptargetutilization'])``, minfree=``$($propsMap['dalvik.vm.heapminfree'])``, maxfree=``$($propsMap['dalvik.vm.heapmaxfree'])``")
-[void]$md.AppendLine("- LMK minfree: ``$lmkMinfree``  |  adj: ``$lmkAdj``  |  vfs_cache_pressure: ``$vfsCachePressure``  |  swappiness: ``$swappiness``")
+[void]$md.AppendLine("- LMK minfree: ``$lmkMinfree``  |  adj: ``$lmkAdj``  |  vfs_cache_pressure: ``$vfsCachePressure``  |  swappiness: ``$swappiness``  |  dirty: ``$dirtyRatio/$dirtyBgRatio``")
+[void]$md.AppendLine("- I/O scheduler: ``mtdblock0=$schedMtd0``  |  ``mmcblk0=$schedMmc0``  |  ``sys.tassve.tuned=$($propsMap['sys.tassve.tuned'])``")
+[void]$md.AppendLine("- ``/system`` used/free: ``$sysUsed`` / ``$sysFree``")
 [void]$md.AppendLine("- ``qwerty.kl`` key 139: ``$qwerty139``")
 [void]$md.AppendLine("- ``Generic.kl`` key 139: ``$generic139``")
 [void]$md.AppendLine("- Telephony: ``preferred_network_mode=$preferredNetworkMode``, ``ro.telephony.default_network=$($propsMap['ro.telephony.default_network'])``, ``telephony.lteOnGsmDevice=$($propsMap['telephony.lteOnGsmDevice'])``, ``gsm.network.type=$($propsMap['gsm.network.type'])``")

@@ -212,12 +212,27 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
 - **Disk usage after M3.2:** `..\artifacts\` = **`5,089.45 MB (4.970 GB)`**, `C:\` free = **`8.38 GB`**.
 - **Flutter gates:** `flutter analyze` (0 issues), `flutter test` (`54/54` passed), `flutter build windows --debug` (succeeded).
 
-## 13. Exact Next Atomic Step (M3.3)
+## 13. Completed in M3.3 (Tier 1 Optimizations, Key 139 Recents Remap & Modern CA Roots)
 
-1. Apply **Tier 1 Optimizations** on `tassve_kk_mod` only (keep `tassve_kk_base`, `tassve_ics_base`, and `legacy-sdk` untouched):
-   - Project Svelte & safe debloat (per `docs/m3_audit_kitkat.md` section 2.1).
-   - Disable `ro.kernel.android.checkjni`, tune Dalvik heap props, LMK `minfree`, and VM sysctls (`vfs_cache_pressure`, `dirty_*`).
-   - Remap `key 139` (`MENU` -> `APP_SWITCH`) in `/system/usr/keylayout/qwerty.kl` (and `Generic.kl`).
-   - Update modern CA roots in `/system/etc/security/cacerts/` (hashed `*.0`, mode `0644`).
-2. Re-run `.\scripts\bench_rom.ps1 -AvdName tassve_kk_mod -Label m3_3_tier1` and compare against `m3_2_kk_unmodified_20261227_060007`.
+- **Patch suite (`scripts/patches/m3_3/`, idempotent, PowerShell 5.1, safety-gated to refuse baselines):**
+  - `_common.ps1` (shared guards, single-serial boot wait, `/system` rw/ro, LF writes, authenticated QEMU console helper)
+  - `apply_m3_3.ps1` (orchestrator supporting `-Modules @('A','B','C','D','E')` and `-NoReboot`)
+  - `01_dalvik_buildprop.ps1`, `02_debloat.ps1`, `03_kernel_vm_lmk_io.ps1`, `04_keylayout_recents.ps1`, `05_modern_cacerts.ps1`, `CaProbe.smali`
+- **Verified results (full report: [docs/m3_3_tier1_results.md](docs/m3_3_tier1_results.md)):**
+  - **CheckJNI & Dalvik (Module A):** `dalvik.vm.checkjni=false` turns runtime CheckJNI **`OFF`** even though QEMU cmdline forces `ro.kernel.android.checkjni=1`. Added `ro.config.low_ram=true`, 270 MB Dalvik heap props (`5m/32m/64m/0.75/512k/2m`), conservative `ro.hwui.*` caches, `persist.sys.strictmode.disable=true` (`StrictMode` `4 -> 0`), and `0.5x` animation scales.
+  - **Debloat (Module B):** removed **47** safe bloat files (**`24.45 MB`**, `/system` `261.9M -> 237.5M`), disabled `com.android.music`. Non-fatal `RemotePrintSpooler` `TimeoutException` queued for M3.5.
+  - **Verified boot hook (Module C):** SELinux is `Enforcing`; no `init.d` or `install-recovery.sh`. Wired `/system/etc/tassve_tune.sh` (`0755 root:root`) into `/system/etc/init.goldfish.sh` (`0550 root:shell`, `goldfish-setup` oneshot) with a detached `sys.boot_completed=1` re-apply (`sys.tassve.tuned=1`). Verified live: `minfree=2048,3072,4096,5120,6144,8192`, `vfs_cache_pressure=50`, `swappiness=0`, `dirty=10/3`, `min_free_kbytes=2048`, `mtdblock0/1/2` + `mmcblk0` = `[noop]`.
+  - **Key 139 Recents (Module D):** `qwerty.kl` + `Generic.kl` `key 139 MENU -> APP_SWITCH`. Verified `input keyevent 82` still unlocks Keyguard, physical Left bezel opens `com.android.systemui/.recent.RecentsActivity` (`..\artifacts\screenshots\m3_3_recents.png`), long-press Home clean.
+  - **Modern CA roots (Module E):** added **18** non-expired roots (`156 -> 174`, collision-safe SHA-256 check, staged under `..\artifacts\tools\cacerts\`). `CaProbe` confirmed `ACCEPTED_ISSUERS=174`, `18/18` matched, zero SSL/KeyStore errors.
+  - **Benchmark (`m3_3_kk_tier1_20261227_063411` vs `m3_2_kk_unmodified_20261227_060007`):** boot `52.2 -> 49.8 s`, idle ActiveUsed `77.25 -> 74.34 MB` (`195.66 MB` headroom), idle Total PSS `107.64 -> 105.39 MB`, Dialer `1903 -> 1500 ms`, Calculator `1546 -> 1202 ms`, post-stress ActiveUsed `93.66 -> 91.07 MB` / Total PSS `124.69 -> 120.81 MB`, `fatal=0 anr=0 native=0 strict=0 systemui=0 loops=9`, `cacerts=174`.
+  - **Integrity & disk:** `ORPHAN_EMU=NONE`, stock `system.img` SHA256 unchanged (`792C3D008F8BDD94718516FC283394BF856F436B6DFBD7174B49D71CFCDE5158`), checkpoint `m3_3_tier1` saved (`246 MB` + `system_m3_3_manifest.json`, `system-qemu.img` SHA256 `2B1F011A65C881F8A4076E8B544521D685AE7AD25B4EA72E300986BD88A6B370`). `..\artifacts\` = **`5,335.57 MB (5.211 GB)`**, `C:\` free = **`8.13 GB`**.
+
+## 14. Exact Next Atomic Step (M3.4)
+
+1. **Deep System & Framework Class Patching** on `tassve_kk_mod` only (keep `tassve_kk_base`, `tassve_ics_base`, and `legacy-sdk` untouched):
+   - Enable **TLS 1.2** (and TLS 1.1) by default in `/system/framework/conscrypt.jar` (verify with `TlsProbe`: `tls12EnabledByDefault=true`; remember hybrid ODEX dependent `.odex` removal rule).
+   - Tune `ProcessList`/AMS cached & empty process caps in `/system/framework/services.jar` for `270 MB` RAM.
+   - Reduce Recents thumbnail size/count in `/system/priv-app/SystemUI.apk`.
+   - Remove 4G/LTE network-mode options in `/system/priv-app/TeleService.apk` and `Settings.apk`.
+2. Re-run `.\scripts\bench_rom.ps1 -AvdName tassve_kk_mod -Label m3_4_tier2` and compare against `m3_3_kk_tier1_20261227_063411`.
 3. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.
