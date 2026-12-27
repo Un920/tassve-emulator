@@ -227,12 +227,24 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
   - **Benchmark (`m3_3_kk_tier1_20261227_063411` vs `m3_2_kk_unmodified_20261227_060007`):** boot `52.2 -> 49.8 s`, idle ActiveUsed `77.25 -> 74.34 MB` (`195.66 MB` headroom), idle Total PSS `107.64 -> 105.39 MB`, Dialer `1903 -> 1500 ms`, Calculator `1546 -> 1202 ms`, post-stress ActiveUsed `93.66 -> 91.07 MB` / Total PSS `124.69 -> 120.81 MB`, `fatal=0 anr=0 native=0 strict=0 systemui=0 loops=9`, `cacerts=174`.
   - **Integrity & disk:** `ORPHAN_EMU=NONE`, stock `system.img` SHA256 unchanged (`792C3D008F8BDD94718516FC283394BF856F436B6DFBD7174B49D71CFCDE5158`), checkpoint `m3_3_tier1` saved (`246 MB` + `system_m3_3_manifest.json`, `system-qemu.img` SHA256 `2B1F011A65C881F8A4076E8B544521D685AE7AD25B4EA72E300986BD88A6B370`). `..\artifacts\` = **`5,335.57 MB (5.211 GB)`**, `C:\` free = **`8.13 GB`**.
 
-## 14. Exact Next Atomic Step (M3.4)
+## 14. Completed in M3.4a (Boot-Classpath Engine: `conscrypt.jar` + `services.jar`)
 
-1. **Deep System & Framework Class Patching** on `tassve_kk_mod` only (keep `tassve_kk_base`, `tassve_ics_base`, and `legacy-sdk` untouched):
-   - Enable **TLS 1.2** (and TLS 1.1) by default in `/system/framework/conscrypt.jar` (verify with `TlsProbe`: `tls12EnabledByDefault=true`; remember hybrid ODEX dependent `.odex` removal rule).
-   - Tune `ProcessList`/AMS cached & empty process caps in `/system/framework/services.jar` for `270 MB` RAM.
-   - Reduce Recents thumbnail size/count in `/system/priv-app/SystemUI.apk`.
-   - Remove 4G/LTE network-mode options in `/system/priv-app/TeleService.apk` and `Settings.apk`.
-2. Re-run `.\scripts\bench_rom.ps1 -AvdName tassve_kk_mod -Label m3_4_tier2` and compare against `m3_3_kk_tier1_20261227_063411`.
+- **Patch suite (`scripts/patches/m3_4/`, context-verified, idempotent, PowerShell 5.1, safety-gated to refuse baselines):**
+  - `_common.ps1`, `00_backup_m3_4a.ps1`, `rollback_m3_4a.ps1`, `01_conscrypt_tls12.ps1`, `02_services_engine.ps1`, `apply_m3_4a.ps1`, `TlsLiveProbe.smali`, `TrustAllTm.smali`.
+- **Fast rollback (`..\artifacts\backups_m3_4a\`, `37.25 MB`, no duplicated `system-qemu.img`):**
+  - Holds pre-M3.4a `conscrypt.jar`, `services.jar`, and 73 dependent `.odex` files + `manifest.json` (`core.odex` and `core-libart.odex` kept untouched on guest). Replay rollback via `.\scripts\patches\m3_4\rollback_m3_4a.ps1 -Target All|Conscrypt|Services`.
+- **Verified results (full report: [docs/m3_4a_core_engine.md](docs/m3_4a_core_engine.md)):**
+  - **ODEX invalidation:** 75/75 `.odex`-paired archives contain `classes.dex`; removing 73 dependent `.odex` freed `35.9 MB` on `/system` (`237.5M -> 201.6M`); `/data` rose to `45.3M / 177.0M` (`131.7M` free).
+  - **TLS 1.2 + AEAD GCM (`conscrypt.jar`):** exposed 14 native OpenSSL `1.0.1e` GCM/SHA-256/SHA-384 suites, set `getDefaultProtocols()` to `["TLSv1", "TLSv1.1", "TLSv1.2"]` (kept `SSLv3` supported for OkHttp fallback), reordered 27 default ciphers, added `CipherSuite.getByName()` null-guards in `OpenSSLServerSocketImpl` and `OpenSSLSocketImpl`. Live probes passed: `TlsProbe` `tls12EnabledByDefault=True`, `https://example.com` `HTTP_CODE=200` `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`, `www.google.com:443` `TLSv1.2` `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`, local Python TLS 1.2-only server `10.0.2.2` `TLSv1.2` `ECDHE-RSA-AES128-GCM-SHA256`.
+  - **Memory & boot engine (`services.jar`):** `ProcessList` + inlined `AMS` tuned to 270 MB (`mOomMinFreeLow=[8,12,16,20,24,32] MB`, `baseline=350 MB` -> `oom 32768 kB, restore limit 10922 kB`, `MAX_CACHED_APPS=6`, `MAX_EMPTY_TIME=5m`, `TRIM_CRITICAL=1`, `TRIM_LOW=2`); `AssetAtlasService` skipped on `low_ram` (`-2.25 MB` GraphicBuffer leak); `PrintManagerService` + `RemotePrintSpooler` guarded against missing `PrintSpooler.apk` (0 hits, 10s boot stall gone). Live 6-app pressure test verified `empty #5` / `cached #3` kills, `mLastMemoryLevel=0`, `STRESS_CRASHES=0`.
+  - **Benchmark (`m3_4a_core_engine_20261227_073029` vs `m3_3_kk_tier1` vs `m3_2_kk_unmodified`):** boot `52.2 -> 49.8 -> 47.6 s`, idle ActiveUsed `77.25 -> 74.34 -> 72.22 MB` (`197.78 MB` headroom), idle Total PSS `107.64 -> 105.39 -> 102.56 MB`, post-stress ActiveUsed `93.66 -> 91.07 -> 80.22 MB` (`-13.44 MB`), post-stress Total PSS `124.69 -> 120.81 -> 109.06 MB` (`-15.63 MB`), `fatal=0 anr=0 native=0 strict=0 systemui=0 loops=9`, `cacerts=174`, `tls12EnabledByDefault=True`.
+  - **Integrity & disk:** `ORPHAN_EMU=NONE`, stock `system.img` SHA256 unchanged (`792C3D008F8BDD94718516FC283394BF856F436B6DFBD7174B49D71CFCDE5158`), post-M3.4a manifest `..\artifacts\backups_m3_4a\m3_4a_post_manifest.json` (`system-qemu.img` `3231AEF80DCEABBC4EA5C8781600805B42E115F192D9D88308777251A0389500`). `..\artifacts\` = **`5,372.85 MB (5.247 GB)`**, `C:\` free = **`7.75 GB`**.
+
+## 15. Exact Next Atomic Step (M3.4b)
+
+1. **Deep Disassembly & Optimization of App-Layer Targets** on `tassve_kk_mod` only (keep `tassve_kk_base`, `tassve_ics_base`, and `legacy-sdk` untouched):
+   - **`SystemUI.apk`:** reduce Recents thumbnail size/count and shrink `ImageWallpaper` `960x800` surface.
+   - **`TeleService.apk` + `Settings.apk`:** remove 4G/LTE network-mode options (`ro.telephony.default_network=0`, `telephony.lteOnGsmDevice=0`).
+   - **Launcher / framework hotspot hunt** targeting remaining RAM/CPU wins.
+2. Re-run `.\scripts\bench_rom.ps1 -AvdName tassve_kk_mod -Label m3_4b_apps` and compare against `m3_4a_core_engine_20261227_073029`.
 3. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.
