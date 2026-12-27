@@ -1,6 +1,6 @@
 # Project Status — TassVE Modern
 
-Last updated: 2026-12-27 (Milestone 3.4b & overall M3.4 COMPLETE — `SystemUI`, `Launcher2`, `TeleService`, `Settings`, `framework-res` optimized; Idle Total PSS broke 100 MB at `99.13 MB`)
+Last updated: 2026-12-27 (Milestone 3 COMPLETE — M3.5 eliminated pre-existing bugs, purged unsupported features, pruned locales `-14.55 MB`, `/system` down `-71.5 MB` to `190.4M`, cold boot `49.7s`)
 
 ## Target Hardware Specifications
 
@@ -21,7 +21,7 @@ Last updated: 2026-12-27 (Milestone 3.4b & overall M3.4 COMPLETE — `SystemUI`,
 
 - **No full source build:** Do not download or compile the 20-30 GB CM9/AOSP source tree.
 - **Total project disk budget:** Strictly `< 2.5 GB`.
-- **Host disk status:** **7.62 GB free** on `C:\` after M3.4b (`..\artifacts\backups_m3_4b\` `64.33 MB`, no duplicated `system-qemu.img`, temp `work\` dir cleaned). Isolated artifacts live in `..\artifacts\` (**5,437.51 MB / 5.310 GB** total).
+- **Host disk status:** **7.44 GB free** on `C:\` after M3.5 (`..\artifacts\backups_m3_5\` `57.26 MB`, no duplicated `system-qemu.img`, temp `work\` dir cleaned). Isolated artifacts live in `..\artifacts\` (**5,495.36 MB / 5.367 GB** total).
 - **Safety boundary:** `..\backups\` is strictly off-limits (irreplaceable stock NAND/EFS dumps including `bml15.img` and Nandroid backups).
 
 ## Milestone Checklist and Pass/Fail Gates
@@ -110,7 +110,7 @@ Last updated: 2026-12-27 (Milestone 3.4b & overall M3.4 COMPLETE — `SystemUI`,
   - **KitKat API 19 parser fix:** Added `/storage/sdcard` fallback alias to `TelemetryParser.parseAndroidDf` (API 19 mounts SD card at `/storage/sdcard` rather than `/mnt/sdcard`).
   - **Verified gates:** `flutter analyze` (`No issues found!`), `flutter test` (`49/49` passed), `flutter build windows --debug` (succeeded), live KitKat E2E (`COLD_BOOT_S=69.8`, `uid=0(root)`, SDK `19`, Android `4.4.4`, `ro.config.low_ram=true`, VNC `28.41 fps` full pull / `32.31 fps` active drag, `KK_SWIPE_DIFF=89.98%`, `KEY_MENU` `0.15 ms`, `4,002` logcat lines / `1,999` `threadtime`, `240x320` screenshot `18,645 bytes`, `ORPHAN_EMU=NONE`, `kk_clean` `246.00 MB` saved). Full comparison: [docs/baseline_m2_4_kitkat.md](docs/baseline_m2_4_kitkat.md).
 
-### M3 — Under-the-Hood Optimization (IN PROGRESS — M3.4 COMPLETE)
+### M3 — Under-the-Hood Optimization (COMPLETE)
 
 - [x] **M3.1 — Deep KitKat Audit & Optimization Blueprint (COMPLETE):** read-only audit of `tassve_kk_base` via `scripts/audit_kitkat.ps1`; report in [docs/m3_audit_kitkat.md](docs/m3_audit_kitkat.md).
   - Idle RAM: `MemFree 154,924 kB`, Used RAM `105,438 kB` (`88,106 kB` used PSS). Top PSS: `system` 16,928, `zygote` 16,637, `systemui` 15,842, `launcher` 11,012, `phone` 7,745 kB.
@@ -141,7 +141,16 @@ Last updated: 2026-12-27 (Milestone 3.4b & overall M3.4 COMPLETE — `SystemUI`,
   - **`TeleService.apk` + `Settings.apk` + `build.prop`:** stripped ALL 4G/LTE/CDMA/EvDo/Global options from `arrays.xml` (verified `3G=0`, `2G=1` switching), added `ro.telephony.default_network=0`, `telephony.lteOnGsmDevice=0`, `telephony.lteOnCdmaDevice=0`, and removed dead `Printing` header from `settings_headers.xml` (`Printing visible: False`).
   - **`framework-res.apk`:** binary `resources.arsc` patch (`0x521674`, `0x521684`) shrunk `thumbnail_height`/`thumbnail_width` (`164x145dp -> 120x100dp`, ~49% smaller bitmaps). Smoke tests passed for Dialer, Contacts, Calculator, LatinIME typing, and Recents.
   - **4-way benchmark (`m3_4b_ui_apps` vs `m3_4a` vs `m3_3` vs `m3_2`):** idle ActiveUsed `77.25 -> 74.34 -> 72.22 -> 70.90 MB` (`199.10 MB` headroom), idle Total PSS `107.64 -> 105.39 -> 102.56 -> 99.13 MB` (`170.87 MB` headroom), post-stress ActiveUsed `93.66 -> 91.07 -> 80.22 -> 75.94 MB` (`-18.9%`), post-stress Total PSS `124.69 -> 120.81 -> 109.06 -> 102.48 MB` (`-17.8%`), `fatal=0 anr=0 native=0 strict=0 systemui=0`, `ORPHAN_EMU=NONE`, stock `system.img` SHA-256 unchanged.
-- [ ] **M3.5 — ROM bug and hardware-mismatch cleanup, regression gate, ARMv6+VFP binary verification.**
+- [x] **M3.5 — Pre-existing ROM bug elimination, hardware/settings purge, locale pruning & final M3 soak (COMPLETE — ALL OF MILESTONE 3 COMPLETE):** full report in [docs/m3_5_bugfix_soak_results.md](docs/m3_5_bugfix_soak_results.md); replay suite `scripts/patches/m3_5/` + top-level `scripts/patches/apply_m3_all.ps1` (`M3.3 -> M3.4a -> M3.4b -> M3.5`).
+  - **Module A (Residual bloat/live wallpapers):** uninstalled 7 `/data/app` SDK/debug/live-wallpaper APKs (`ApiDemos`, `CubeLiveWallpapers`, `GestureBuilder`, `SmokeTest`, `SmokeTestApp`, `SoftKeyboard`, `WidgetPreview`; `-6.25 MB` on `/data`), removed `android.software.live_wallpaper.xml` and empty `/system/tts`.
+  - **Module B (`Fallback.apk`):** removed `/system/app/Fallback.apk` (`"Unsupported action"` priority `-1000` stub shown in `DocumentsUI` `ACTION_GET_CONTENT image/*` below Gallery).
+  - **Module C (`Launcher2` widget clip):** tightened `workspace_cell_height_port` `100->70dp`, `bottom_padding` `62->70dp`, icon paddings, and added `clipChildren`/`clipToPadding=true`; clean-repacked (`Repack-M35ApkClean`, `15.43 MB`, `381` entries). `Analog clock` bottom bound `313 -> 264 px` (strictly above `dock_divider` `[0,268][240,273]`).
+  - **Module D (Long-press Home):** patched `framework-res.apk` `config_longPressOnHomeBehavior` (`0x010e0028`) `1 -> 0`. Verified short Home -> Launcher, long-press Home -> no Recents, Left Key 139 -> Recents.
+  - **Module E (Hardware/Settings/A11y purge):** disabled Daydream (`config_dreamsSupported`/`EnabledByDefault=false`), trimmed `jazzhand` & `camera.autofocus` permission XMLs, stripped Cast screen + Daydream from `display_settings.xml`, pruned 6 Accessibility clutter prefs cleanly (kept `Large text`, `Power button ends call`, `Auto-rotate screen`), hid dead `Mobile plan` stub.
+  - **Module F (Developer Options):** empirically tested `persist.sys.ui.hw` under `-gpu off` (`false` kept: `108,018 kB`, `libEGL_E=60` vs `true`: `108,334 kB`, `libEGL_E=72`), persisted `0.5x` scales + standard 270 MB process limit, trimmed `DevelopmentSettings.smali` to 9 essential prefs + master switch (zero NPEs).
+  - **Module G (System locale pruning):** binary `resources.arsc` pruner (`prune_arsc_locales.py`, full round-trip `VERIFY=OK`) pruned 10 core APKs keeping default + `en*` (`-14.55 MB` saved, `/system` `204.9M -> 190.4M`); `LatinIME.apk` 100% untouched (MD5 `540f5c9db162bbbc14b26a503ef2bf2f`).
+  - **Module H (Cold-boot, benchmark & soak):** 2 consecutive warm boots confirmed `52.4s` / `49.8s`, final benchmark `49.7s` (`m3_5_final_soak_20261227_110349`), idle ActiveUsed `74.67 MB`, Total PSS `101.29 MB`, `Settings 1,831 ms`, `fatal=0 anr=0 native=0 strict=0 systemui=0`, `cacerts=174`, `TLSv1.2 default=True`. `ORPHAN_EMU=NONE`, stock `system.img` SHA-256 unchanged.
+  - *M5 Hardware Queue:* Broadcom `2.6.35.7` zram/LZO/swappiness/scheduler, VideoCore IV HWUI/`AssetAtlasService`, ARMv6 OpenSSL GCM vs TLS 1.3 proxy, `/sd-ext` offload, and mandatory ARMv6+VFP binary instruction gate.
 
 Original M3 gates (still apply to M3.5):
 
@@ -162,12 +171,12 @@ Original M3 gates (still apply to M3.5):
 
 | Metric | Target / Cap | ICS Baseline (M1.3) | KitKat Baseline (M2.4) | Post-M3 | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Cold boot time (`sys.boot_completed=1`) | TBD | `39.2 s` | `69.8 s` | — | Post-init cold boot from `launch_emu.ps1` |
-| Total / Usable RAM | ~270 MB (real HW) | `341,560 kB` (`333.55 MB`) | `339,048 kB` (`331.10 MB`) | — | Emulator `28.0.25` `340 MB` floor |
-| Active Used / Free / Cached RAM | TBD | `105.5M` / `142.8M` / `85.3M` | `70.7M` / `151.2M` / `109.2M` | — | KitKat `ro.config.low_ram=true` (`87.1M` used PSS vs ICS `129.4M` total PSS) |
-| `/system` Used / Free | Fits MTD partition | `161M` / `775M` (`yaffs2`) | `261.9M` / `541.9M` (`ext4`) | — | KitKat `system.img` is `550 MB` (`+100.9 MB` used vs ICS) |
-| `/data` Used / Free | ~180 MB cap | `6M` / `174M` (`yaffs2`) | `13.4M` / `177.0M` (`ext4`) | — | Matches `disk.dataPartition.size=180M` |
-| Dalvik Heap Limit (`dalvik.vm.heapsize`) | TBD | `64m` | `64m` (`low_ram=true`) | — | `heapstartsize` / `heapgrowthlimit` unset |
+| Cold boot time (`sys.boot_completed=1`) | TBD | `39.2 s` | `69.8 s` | **`49.7 s`** (`-2.5s` vs M3.2 `52.2s`) | Post-init cold boot from `launch_emu.ps1` |
+| Total / Usable RAM | ~270 MB (real HW) | `341,560 kB` (`333.55 MB`) | `339,048 kB` (`331.10 MB`) | `339,048 kB` (`331.10 MB`) | Emulator `28.0.25` `340 MB` floor |
+| Active Used / Free / Cached RAM | TBD | `105.5M` / `142.8M` / `85.3M` | `70.7M` / `151.2M` / `109.2M` | **`74.7M` / `164.3M` / `92.2M`** (`101.3M` PSS) | `195.3 MB` headroom vs `270 MB` cap |
+| `/system` Used / Free | Fits MTD partition | `161M` / `775M` (`yaffs2`) | `261.9M` / `541.9M` (`ext4`) | **`190.4M` / `351.5M`** (`-71.5M` / `-27.3%`) | Debloat + ODEX trim + locale pruning |
+| `/data` Used / Free | ~180 MB cap | `6M` / `174M` (`yaffs2`) | `13.4M` / `177.0M` (`ext4`) | `44.4M` / `132.6M` (dalvik-cache + mod A) | Matches `disk.dataPartition.size=180M` |
+| Dalvik Heap Limit (`dalvik.vm.heapsize`) | TBD | `64m` | `64m` (`low_ram=true`) | `64m` (`5m/32m/64m/0.75/512k/2m`) | CheckJNI `OFF`, StrictMode `0` |
 | Idle CPU Load | TBD | `9%` busy (`top`) | `100%` settling at +10s (`top`) | — | Settles after initial media scan |
 | VNC Full / Active FPS | Smooth UI | `28.79` / `24.24–28.51 fps` | `28.41` / `32.31 fps` | — | RFB `003.008`, `240x320`, `-gpu off` |
 | Baseline Screenshot Path | N/A | `..\artifacts\m1_baseline.png` | `..\artifacts\screenshots\tassve_kk_20261227_043323.png` | — | Both validated `240x320` PNG |

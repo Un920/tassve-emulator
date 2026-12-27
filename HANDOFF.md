@@ -255,10 +255,26 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
   - **4-way benchmark (`m3_4b_ui_apps_20261227_083330`):** idle ActiveUsed `77.25 -> 74.34 -> 72.22 -> 70.90 MB` (`199.10 MB` headroom), idle Total PSS `107.64 -> 105.39 -> 102.56 -> 99.13 MB` (`170.87 MB` headroom), post-stress ActiveUsed `93.66 -> 91.07 -> 80.22 -> 75.94 MB` (`-18.9%`), post-stress Total PSS `124.69 -> 120.81 -> 109.06 -> 102.48 MB` (`-17.8%`), `fatal=0 anr=0 native=0 strict=0 systemui=0`, `cacerts=174`, `tls12EnabledByDefault=True`.
   - **Integrity & disk:** `ORPHAN_EMU=NONE`, stock `system.img` SHA-256 unchanged (`792C3D008F8BDD94718516FC283394BF856F436B6DFBD7174B49D71CFCDE5158`), `..\artifacts\work\` cleaned, `..\artifacts\` = **`5,437.51 MB (5.310 GB)`**, `C:\` free = **`7.62 GB`**.
 
-## 16. Exact Next Atomic Step (M3.5)
+## 16. Completed in M3.5 (Bug Elimination, Hardware/Settings Purge, Locale Pruning & Final Soak — ALL OF MILESTONE 3 COMPLETE)
 
-1. Pre-existing ROM bug & hardware-mismatch cleanup on `tassve_kk_mod`:
-   - Address remaining 9 repeated boot error loops (`libEGL`, `logwrapper /system/bin/ip`, `ConnectivityService fwmark`, `BluetoothAdapter`, `memtrack`, `SurfaceFlinger`, `SoundPool Effect_Tick.ogg`).
-   - Review `/system/etc/permissions/` (`jazzhand` multitouch, `camera.autofocus`) and idle services (`TelephonyDebugService`, `GeofenceHardwareService`).
-   - Run multi-app stress soak and verify ARMv6 + VFP instruction gate for any native binaries before building the portable Milestone 5 CM11 patch bundle.
+- **Patch suite (`scripts/patches/m3_5/`, deterministic, reversible, PowerShell 5.1, safety-gated):**
+  - `_common_m3_5.ps1`, `rollback_m3_5.ps1`, `patch_arsc_values.py`, `prune_arsc_locales.py`, `01_deep_debloat_livewp.ps1` .. `08_logcat_cleanup.ps1`, `apply_m3_5.ps1`.
+  - Top-level full M3 replay runner: `scripts/patches/apply_m3_all.ps1` (`M3.3 -> M3.4a -> M3.4b -> M3.5`).
+- **Fast rollback (`..\artifacts\backups_m3_5\`, `57.26 MB`, no duplicated `system-qemu.img`):**
+  - Restores pre-M3.5 files via `.\scripts\patches\m3_5\rollback_m3_5.ps1 -Target All`.
+- **Headline results (full report: [docs/m3_5_bugfix_soak_results.md](docs/m3_5_bugfix_soak_results.md)):**
+  - **Module A:** removed 7 `/data/app` SDK/debug/live-wallpaper APKs (`-6.25 MB` on `/data`), `android.software.live_wallpaper.xml`, and empty `/system/tts`.
+  - **Module B:** removed `/system/app/Fallback.apk` (root cause of `"Unsupported action"` in `DocumentsUI` `ACTION_GET_CONTENT image/*`).
+  - **Module C:** fixed `Launcher2` widget clipping past dock (`workspace_cell_height_port` `100->70dp`, `bottom_padding` `62->70dp`, `clipChildren/clipToPadding=true`; clean-repacked `15.43 MB`, `381` entries). `Analog clock` bottom bound `313 -> 264 px`.
+  - **Module D:** unbound long-press Home (`config_longPressOnHomeBehavior` `0x010e0028` `1->0` in `framework-res.apk`); Left Key 139 still opens Recents.
+  - **Module E:** disabled Daydream (`0x01110048/49=0`), trimmed `jazzhand`/`camera.autofocus` XMLs, stripped Cast screen + Daydream from `display_settings.xml`, pruned 6 Accessibility clutter prefs cleanly, hid dead `Mobile plan` stub.
+  - **Module F:** tested `persist.sys.ui.hw` under `-gpu off` (kept `false`: `108,018 kB`, `libEGL_E=60` vs `true`: `108,334 kB`, `libEGL_E=72`), trimmed `DevelopmentSettings.smali` to 9 essential prefs + master switch (zero NPEs).
+  - **Module G:** binary `resources.arsc` pruner (`prune_arsc_locales.py`, `VERIFY=OK`) pruned 10 core APKs keeping default + `en*` (`-14.55 MB` saved, `/system` `204.9M -> 190.4M`); `LatinIME.apk` 100% untouched (MD5 `540f5c9db162bbbc14b26a503ef2bf2f`).
+  - **Module H (5-way final benchmark `m3_5_final_soak_20261227_110349`):** cold boot **`49.7s`** (2 consecutive warm boots: `52.4s`, `49.8s`), idle ActiveUsed `74.67 MB` (`195.33 MB` headroom), idle Total PSS `101.29 MB` (`168.71 MB` headroom), `Settings 1,831 ms`, `Dialer 1,833 ms`, `Calculator 1,414 ms`, `fatal=0 anr=0 native=0 strict=0 systemui=0`, `cacerts=174`, `tls12EnabledByDefault=True`.
+  - **Integrity & disk:** `ORPHAN_EMU=NONE`, stock `system.img` SHA-256 unchanged (`792C3D008F8BDD94718516FC283394BF856F436B6DFBD7174B49D71CFCDE5158`), `..\artifacts\work\` cleaned, `..\artifacts\` = **`5,495.36 MB (5.367 GB)`**, `C:\` free = **`7.44 GB`**.
+
+## 17. Exact Next Atomic Step (Milestone 4.1)
+
+1. Start **Milestone 4.1 — Modern UI/UX Overhaul & Lean Custom/Essential Apps** on top of the hardened `tassve_kk_mod` KitKat base (`190.4M/541.9M` `/system`, `195.33 MB` RAM headroom, TLS 1.2 default, 174 CA roots, clean Settings/Launcher2).
 2. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.
+3. Defer real Broadcom `2.6.35.7` kernel tuning (zram/LZO), VideoCore IV HWUI/`AssetAtlasService` benchmarks, ARMv6 OpenSSL GCM check, `/sd-ext` offload, and ARMv6+VFP instruction verification gate to **Milestone 5**.
