@@ -207,6 +207,7 @@ class EmulatorProcessService extends ChangeNotifier {
     _statusDetail = 'Ready to boot ${slot.avdName}';
     _lastBootDuration = null;
     _lastError = null;
+    unawaited(telemetryService.stop());
     _recordEvent('Active slot changed to ${slot.name} (API ${slot.apiLevel})');
     unawaited(checkpointService.setActiveAvd(slot.avdName));
     _notify();

@@ -1,6 +1,6 @@
 # Project Status — TassVE Modern
 
-Last updated: 2026-12-27 (Milestone 3 COMPLETE — M3.5 eliminated pre-existing bugs, purged unsupported features, pruned locales `-14.55 MB`, `/system` down `-71.5 MB` to `190.4M`, cold boot `49.7s`)
+Last updated: 2026-12-27 (TassVE Workbench Final Polish COMPLETE — all 15 UI/UX & rendering fixes shipped; next step: split repo into Emulator & ROM repos)
 
 ## Target Hardware Specifications
 
@@ -156,6 +156,22 @@ Original M3 gates (still apply to M3.5):
 
 - [ ] **Gate:** Debloat list, LowMemoryKiller/Dalvik tuning, updated CA certificates, static ARMv6 TLS 1.3 local proxy, and `/sd-ext` offloading implemented and tested on emulator.
 - [ ] **Gate:** Automated ARMv6 instruction verification gate passes with zero ARMv7 or NEON instructions in any native binary/library.
+
+### TassVE Workbench Final Polish (COMPLETE — 2026-12-27)
+
+- [x] **Section A (Stage Redesign, Fit & Blur Fix — #1, #6, #7, #8, #9, #10, #11, #15):**
+  - Fixed ROM slot dropdown `PopupMenuButton` RenderFlex overflow (#1): explicit `280..380px` constraints + `Expanded` + `TextOverflow.ellipsis` on slot title/subtitle.
+  - Replaced skeuomorphic phone case/bezel & side buttons with sleek Material 3 pill stage (#8, #10): compact top pill toolbar (Start/Stop/Restart/Screenshot/ROM Slot; removed `1x/2x/3x/Fit` & `Sharp/Smooth` toggles), floating exact `3:4` Fit display surface with animated accent-colored backlight glow (#9), calm uniform dark idle placeholder with minimal icon/status (#6, #7), and bottom pill hardware dock with inline keyboard shortcut badges (removed bottom status strip #10).
+  - Replaced hardcoded `chromeHeight` guess with direct `Expanded` + `LayoutBuilder` `ViewportScaleCalculator.computeFit` (#11) — zero overflow and zero side pillars at `1120x630`, `1280x720`, and `1920x1080`.
+  - **#15 empirical sharpness audit:** removed `ClipRRect`, `AnimatedSwitcher`, and parent `BoxShadow` saveLayer from the live `CustomPaint` surface; wired `DisplayRenderMode` (`Crisp` `FilterQuality.none`, `Bicubic` `FilterQuality.high`, `Smooth` `FilterQuality.low`). At `1280x720@1.25x` (`513x684` physical), `Crisp` is `6.9x` sharper in Laplacian variance (`1454.8` vs `211.4` bilinear). Raw `240x320` KitKat LDPI text row itself has `13.32%` mid-tone anti-aliasing baked in (target for M4.1 bold/pixel-hinted LDPI font).
+- [x] **Section B (Dashboard Overhaul & Remove Checkpoints Tab — #2, #3, #4, #12, #13):**
+  - Removed stale M1.3 ICS placeholder numbers (`9%`, `126 MB`, `161M/775M`, `39.2 s`) before boot (#2) and cleared telemetry on Stop and slot switch.
+  - Removed outdated Dashboard subtitle (#12) and removed `CheckpointsTab` from `NavigationRail` (#13; kept `scripts\checkpoint_avd.ps1` intact on disk).
+  - Redesigned CPU Load card (hardware pills in header, removed idle sublabel, Usr/Sys horizontal bars, taller 54px 60s sparkline) and RAM Budget card (header pills + `270 MB cap` + tooltip info icon replacing bottom orange note box, removed orange reserved arc for single centered accent cutoff marker line #3, Active/Cache/Free horizontal bars #4).
+- [x] **Section C (SnackBar Auto-Dismiss & Persistent Themes — #5, #14):**
+  - Fixed stuck Screenshot SnackBar (#5): `material_ui 1.14.0` defaults `persist = persist ?? action != null`; added `persist: false`, `duration: 3800ms`, and theme-matched floating styling.
+  - Added dependency-free atomic `WorkbenchSettingsStore` (`..\artifacts\workbench_settings.json`, outside Git) persisting theme mode, Dark surface tone (`Midnight`/`OLED`/`Slate`), accent hex + saveable/deletable custom swatches, backlight glow toggle/intensity, display rendering mode, UI motion speed, and Reset (#14).
+- [x] **Verified gates:** `flutter analyze` (`No issues found!`), `flutter test` (`55/55` passed), `flutter build windows --debug` (succeeded), live `tassve_kk_mod` boot (`52.3s`), `VNC_BANNER=RFB 003.008`, `ORPHAN_EMU=NONE`.
 
 ### M4 — Material 3 / One UI Inspired UI Overhaul and Apps (PENDING)
 

@@ -273,8 +273,17 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
   - **Module H (5-way final benchmark `m3_5_final_soak_20261227_110349`):** cold boot **`49.7s`** (2 consecutive warm boots: `52.4s`, `49.8s`), idle ActiveUsed `74.67 MB` (`195.33 MB` headroom), idle Total PSS `101.29 MB` (`168.71 MB` headroom), `Settings 1,831 ms`, `Dialer 1,833 ms`, `Calculator 1,414 ms`, `fatal=0 anr=0 native=0 strict=0 systemui=0`, `cacerts=174`, `tls12EnabledByDefault=True`.
   - **Integrity & disk:** `ORPHAN_EMU=NONE`, stock `system.img` SHA-256 unchanged (`792C3D008F8BDD94718516FC283394BF856F436B6DFBD7174B49D71CFCDE5158`), `..\artifacts\work\` cleaned, `..\artifacts\` = **`5,495.36 MB (5.367 GB)`**, `C:\` free = **`7.44 GB`**.
 
-## 17. Exact Next Atomic Step (Milestone 4.1)
+## 17. Completed: TassVE Workbench Final Polish (2026-12-27)
 
-1. Start **Milestone 4.1 — Modern UI/UX Overhaul & Lean Custom/Essential Apps** on top of the hardened `tassve_kk_mod` KitKat base (`190.4M/541.9M` `/system`, `195.33 MB` RAM headroom, TLS 1.2 default, 174 CA roots, clean Settings/Launcher2).
-2. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.
-3. Defer real Broadcom `2.6.35.7` kernel tuning (zram/LZO), VideoCore IV HWUI/`AssetAtlasService` benchmarks, ARMv6 OpenSSL GCM check, `/sd-ext` offload, and ARMv6+VFP instruction verification gate to **Milestone 5**.
+- All 15 UI/UX polish and display rendering fixes shipped in `emulator-ui/` (zero new `pubspec.yaml` dependencies; `scripts\checkpoint_avd.ps1` kept intact on disk; no Android ROM files touched):
+  - Pill-based display stage replacing phone case/side buttons/bottom strip, exact `3:4` Fit (`ViewportScaleCalculator.computeFit`), animated accent glow backlight, calm dark idle placeholder, non-overflowing ROM slot popup (`#1`, `#6`–`#11`).
+  - Empirical `#15` sharpness fix: removed `ClipRRect`/`AnimatedSwitcher`/`BoxShadow` saveLayers from live `CustomPaint`, added `Crisp`/`Bicubic`/`Smooth` `DisplayRenderMode` (`6.9x` sharper Laplacian variance at `513x684` `125%` DPI; remaining text softness is KitKat's raw `240x320` LDPI anti-aliasing at `13.32%` mid-tone pixels).
+  - Clean pre-boot Dashboard (`#2`), removed subtitle (`#12`) & Checkpoints tab (`#13`), redesigned CPU Load & RAM Budget cards with header pills, horizontal bars, taller sparkline, and centered accent cutoff line (`#3`, `#4`).
+  - Fixed stuck Screenshot `SnackBar` (`persist: false` + `3800ms`, `#5`) and added atomic JSON settings persistence at `..\artifacts\workbench_settings.json` with saveable/deletable custom hex swatches (`#14`).
+- Gates: `flutter analyze` (0 issues), `flutter test` (`55/55` passed), `flutter build windows --debug` (succeeded), live `tassve_kk_mod` boot (`52.3s`), `VNC_BANNER=RFB 003.008`, `ORPHAN_EMU=NONE`.
+
+## 18. Exact Next Atomic Step
+
+1. **Split the GitHub repository cleanly** into the **Emulator repo** (`tassve-workbench` / `emulator-ui/`) and the **ROM repo** (`scripts/patches/`, ROM docs, M4.1+ work).
+2. After the split, begin **Milestone 4.1 — Modern UI/UX Overhaul & Lean Custom/Essential Apps** on top of `tassve_kk_mod` (targeting bold/pixel-hinted LDPI font & crisp `120 dpi` icons to address the raw `240x320` anti-aliasing measured in `#15`).
+3. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.

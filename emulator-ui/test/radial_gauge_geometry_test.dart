@@ -10,21 +10,30 @@ void main() {
       expect(RadialGaugeGeometry.totalSweep, closeTo(math.pi * 1.5, 1e-12));
     });
 
-    test('computes exact capAngle and zero-offset reserved arc start', () {
+    test('computes exact centered capAngle for 270 MB hardware cap', () {
       const expectedCap =
           (math.pi * 0.75) + (math.pi * 1.5) * (270.0 / 340.0);
 
       expect(RadialGaugeGeometry.ramCapAngle, closeTo(expectedCap, 1e-12));
       expect(
-        RadialGaugeGeometry.ramReservedStartAngle,
-        equals(RadialGaugeGeometry.ramCapAngle),
+        RadialGaugeGeometry.angleForFraction(0.0),
+        closeTo(RadialGaugeGeometry.startAngle, 1e-12),
       );
       expect(
-        RadialGaugeGeometry.ramReservedStartAngle +
-            RadialGaugeGeometry.ramReservedSweep,
+        RadialGaugeGeometry.angleForFraction(1.0),
         closeTo(
           RadialGaugeGeometry.startAngle + RadialGaugeGeometry.totalSweep,
           1e-12,
+        ),
+      );
+      expect(
+        RadialGaugeGeometry.ramCapAngle,
+        greaterThan(RadialGaugeGeometry.startAngle),
+      );
+      expect(
+        RadialGaugeGeometry.ramCapAngle,
+        lessThan(
+          RadialGaugeGeometry.startAngle + RadialGaugeGeometry.totalSweep,
         ),
       );
     });

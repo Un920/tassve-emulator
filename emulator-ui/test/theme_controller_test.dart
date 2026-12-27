@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tassve_workbench/services/settings_service.dart';
 import 'package:tassve_workbench/theme/theme_controller.dart';
 
 void main() {
@@ -32,6 +35,10 @@ void main() {
       expect(controller.isDarkMode, isTrue);
       expect(controller.seedHex, '#8E16DE');
       expect(controller.seedColor.toARGB32(), 0xFF8E16DE);
+      expect(controller.surfaceTone, DarkSurfaceTone.midnightAmethyst);
+      expect(controller.backlightGlowEnabled, isTrue);
+      expect(controller.displayRenderMode, DisplayRenderMode.crisp);
+      expect(controller.motionSpeed, MotionSpeed.normal);
     });
 
     test('toggleThemeMode switches between dark and light', () {
@@ -48,17 +55,46 @@ void main() {
       expect(notifications, 2);
     });
 
-    test('trySetHexColor updates seed color only on valid input', () {
-      final controller = ThemeController();
-      expect(controller.trySetHexColor('bad'), isFalse);
-      expect(controller.seedHex, '#8E16DE');
+    test('persists custom hex swatch and all settings across reload', () {
+      final tempDir = Directory.systemTemp.createTempSync('tassve_settings_');
+      try {
+        final path = '${tempDir.path}${Platform.pathSeparator}settings.json';
+        final store = WorkbenchSettingsStore(path);
 
-      expect(controller.trySetHexColor('#10b981'), isTrue);
-      expect(controller.seedHex, '#10B981');
+        final first = ThemeController(settingsStore: store);
+        expect(first.saveCustomSwatch('#3B82F6'), isTrue);
+        expect(first.saveCustomSwatch('nothex'), isFalse);
+        first.setThemeMode(ThemeMode.light);
+        first.setSurfaceTone(DarkSurfaceTone.oledBlack);
+        first.setBacklightGlowEnabled(false);
+        first.setBacklightGlowIntensity(0.4);
+        first.setDisplayRenderMode(DisplayRenderMode.bicubic);
+        first.setMotionSpeed(MotionSpeed.snappy);
 
-      final theme = controller.buildTheme(Brightness.dark);
-      expect(theme.useMaterial3, isTrue);
-      expect(theme.brightness, Brightness.dark);
+        final reloaded = ThemeController(settingsStore: store);
+        expect(reloaded.seedHex, '#3B82F6');
+        expect(reloaded.customSwatches, contains('#3B82F6'));
+        expect(reloaded.themeMode, ThemeMode.light);
+        expect(reloaded.surfaceTone, DarkSurfaceTone.oledBlack);
+        expect(reloaded.backlightGlowEnabled, isFalse);
+        expect(reloaded.backlightGlowIntensity, closeTo(0.4, 0.01));
+        expect(reloaded.displayRenderMode, DisplayRenderMode.bicubic);
+        expect(reloaded.motionSpeed, MotionSpeed.snappy);
+
+        reloaded.removeCustomSwatch('#3b82f6');
+        final afterDelete = ThemeController(settingsStore: store);
+        expect(afterDelete.customSwatches, isEmpty);
+
+        afterDelete.resetToDefaults();
+        final afterReset = ThemeController(settingsStore: store);
+        expect(afterReset.seedHex, '#8E16DE');
+        expect(afterReset.themeMode, ThemeMode.dark);
+        expect(afterReset.backlightGlowEnabled, isTrue);
+        expect(afterReset.displayRenderMode, DisplayRenderMode.crisp);
+        expect(afterReset.motionSpeed, MotionSpeed.normal);
+      } finally {
+        tempDir.deleteSync(recursive: true);
+      }
     });
   });
 }

@@ -213,6 +213,7 @@ void main() {
         logsDir: '${tempRoot.path}${sep}logs',
         avdDir: avdDir.path,
         slotsRegistryPath: slotsPath,
+        settingsPath: '${tempRoot.path}${sep}workbench_settings.json',
       );
 
       final cpService = CheckpointService(paths: paths);

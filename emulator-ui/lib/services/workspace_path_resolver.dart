@@ -15,6 +15,7 @@ class WorkspacePaths {
     required this.logsDir,
     required this.avdDir,
     required this.slotsRegistryPath,
+    required this.settingsPath,
   });
 
   final String repoRoot;
@@ -29,6 +30,7 @@ class WorkspacePaths {
   final String logsDir;
   final String avdDir;
   final String slotsRegistryPath;
+  final String settingsPath;
 }
 
 /// Locates the tassve-workbench repo root and sibling `artifacts\` directory
@@ -117,6 +119,7 @@ class WorkspacePathResolver {
       logsDir: _join(artifactsDir, 'logs'),
       avdDir: _join(artifactsDir, 'avd'),
       slotsRegistryPath: _join(artifactsDir, 'avd', 'slots.json'),
+      settingsPath: _join(artifactsDir, 'workbench_settings.json'),
     );
   }
 

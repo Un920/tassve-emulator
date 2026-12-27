@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 
 import 'services/emulator_process_service.dart';
+import 'services/settings_service.dart';
 import 'services/workspace_path_resolver.dart';
 import 'theme/theme_controller.dart';
 import 'ui/workbench_shell.dart';
@@ -30,15 +31,17 @@ class _TassveWorkbenchAppState extends State<TassveWorkbenchApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _themeController = ThemeController();
+    WorkbenchSettingsStore? settingsStore;
     try {
       final paths = WorkspacePathResolver.resolve();
+      settingsStore = WorkbenchSettingsStore(paths.settingsPath);
       final service = EmulatorProcessService(paths: paths);
       _emulatorService = service;
       unawaited(service.syncInitialStatus());
     } catch (error) {
       _startupError = error.toString();
     }
+    _themeController = ThemeController(settingsStore: settingsStore);
   }
 
   @override
@@ -69,7 +72,7 @@ class _TassveWorkbenchAppState extends State<TassveWorkbenchApp>
           themeMode: _themeController.themeMode,
           theme: _themeController.buildTheme(Brightness.light),
           darkTheme: _themeController.buildTheme(Brightness.dark),
-          themeAnimationDuration: const Duration(milliseconds: 350),
+          themeAnimationDuration: _themeController.themeAnimationDuration,
           themeAnimationCurve: Curves.easeInOutCubicEmphasized,
           home: _emulatorService != null
               ? WorkbenchShell(
