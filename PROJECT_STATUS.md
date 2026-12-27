@@ -1,6 +1,6 @@
 # Project Status — TassVE Modern
 
-Last updated: 2026-12-27 (Milestone 2.4 COMPLETE — Multi-ROM slot system & Android 4.4.4 KitKat API 19 baseline slot)
+Last updated: 2026-12-27 (Milestone 3.1 COMPLETE — Deep Android 4.4.4 KitKat audit & Milestone 3 optimization blueprint)
 
 ## Target Hardware Specifications
 
@@ -110,7 +110,19 @@ Last updated: 2026-12-27 (Milestone 2.4 COMPLETE — Multi-ROM slot system & And
   - **KitKat API 19 parser fix:** Added `/storage/sdcard` fallback alias to `TelemetryParser.parseAndroidDf` (API 19 mounts SD card at `/storage/sdcard` rather than `/mnt/sdcard`).
   - **Verified gates:** `flutter analyze` (`No issues found!`), `flutter test` (`49/49` passed), `flutter build windows --debug` (succeeded), live KitKat E2E (`COLD_BOOT_S=69.8`, `uid=0(root)`, SDK `19`, Android `4.4.4`, `ro.config.low_ram=true`, VNC `28.41 fps` full pull / `32.31 fps` active drag, `KK_SWIPE_DIFF=89.98%`, `KEY_MENU` `0.15 ms`, `4,002` logcat lines / `1,999` `threadtime`, `240x320` screenshot `18,645 bytes`, `ORPHAN_EMU=NONE`, `kk_clean` `246.00 MB` saved). Full comparison: [docs/baseline_m2_4_kitkat.md](docs/baseline_m2_4_kitkat.md).
 
-### M3 — Under-the-Hood Optimization (PENDING)
+### M3 — Under-the-Hood Optimization (IN PROGRESS — M3.1 COMPLETE)
+
+- [x] **M3.1 — Deep KitKat Audit & Optimization Blueprint (COMPLETE):** read-only audit of `tassve_kk_base` via `scripts/audit_kitkat.ps1`; report in [docs/m3_audit_kitkat.md](docs/m3_audit_kitkat.md).
+  - Idle RAM: `MemFree 154,924 kB`, Used RAM `105,438 kB` (`88,106 kB` used PSS). Top PSS: `system` 16,928, `zygote` 16,637, `systemui` 15,842, `launcher` 11,012, `phone` 7,745 kB.
+  - `/system` `261.9M / 541.9M` ext4; `/data` `14.9M / 177.0M`. `system.img` = `576,716,800 B` (550 MiB) raw non-sparse ext4.
+  - Hybrid ODEX: `92` `.odex` files present AND `classes.dex` still inside every probed jar/apk (no deodex needed; delete sibling `.odex` after patching).
+  - Keylayout: `qwerty2` uses `/system/usr/keylayout/qwerty.kl`, `key 139 MENU` is the remap target. `preferred_network_mode=0`; no `ro.telephony.*`/LTE props set. `156` CA certs. `ro.kernel.android.checkjni=1`. No CM11 ZIP in `..\artifacts\downloads\`.
+- [ ] **M3.2 — Isolated writable `tassve_kk_mod` slot (own `system.img` copy), benchmark/crash harness, Java/apktool/baksmali/smali toolchain.**
+- [ ] **M3.3 — Tier 1:** debloat, Dalvik/CheckJNI/LMK/VM tuning, `qwerty.kl` APP_SWITCH remap, modern CA roots.
+- [ ] **M3.4 — Tier 2 bytecode patches:** conscrypt TLS 1.2, `ProcessList`/AMS caps, SystemUI Recents thumbnails, TeleService/Settings 4G/LTE removal.
+- [ ] **M3.5 — ROM bug and hardware-mismatch cleanup, regression gate, ARMv6+VFP binary verification.**
+
+Original M3 gates (still apply to M3.5):
 
 - [ ] **Gate:** Debloat list, LowMemoryKiller/Dalvik tuning, updated CA certificates, static ARMv6 TLS 1.3 local proxy, and `/sd-ext` offloading implemented and tested on emulator.
 - [ ] **Gate:** Automated ARMv6 instruction verification gate passes with zero ARMv7 or NEON instructions in any native binary/library.
@@ -154,3 +166,4 @@ Last updated: 2026-12-27 (Milestone 2.4 COMPLETE — Multi-ROM slot system & And
 | 2026-12-27 | **M2.2b Headless QEMU1 VNC RFB 3.8 + `-gpu off`** | ADB `framebuffer:` topped out at ~5 FPS (`163 ms` guest transport). Benchmarked headless QEMU1 `-qemu -vnc 127.0.0.1:0` (RFB 3.8, `25.85–28.51 fps` active, `0.70 ms` capture + `0.88 ms` decode, zero stray windows) vs off-screen Win32 capture (4+ stray windows/popups, DPI-scaled `192x256`). Kept `-gpu off` because `swiftshader_indirect` and `host` bypassed `goldfish_fb` (`0.0%` non-black on VNC). |
 | 2026-12-27 | **M2.3 Single persistent Bourne-shell 1 Hz telemetry + no-`-T` logcat** | Android 4.0.3 `/system/bin/sh` silently skipped `[ $i -eq 0 ]` inside the persistent loop; switching to pure Bourne `case` syntax + `read -r line < /proc/stat` + plain `df` delivered all 4 mounts immediately on tick 1 without per-second `adb` forking. API 15 `logcat` lacks `-T`, so `LogcatService` streams `logcat -v threadtime` with a 3,000-line bounded queue and 50 ms UI coalescing. |
 | 2026-12-27 | **M2.4 Multi-ROM slot system + unmodified API 19 KitKat baseline** | Added `slots.json` registry, per-slot checkpoints (`..\artifacts\checkpoints\<avdName>\`), `SlotService` with lock-while-running + clone workflow, and isolated `tassve_kk_base` (`sysimg_armv7a-19_r03.zip`, Android `4.4.4` / API `19`). Kept unmodified `system.img` (`550 MB`), `emulator\`, and `512 MB` `sdcard.img` (`..\artifacts\` = `3.419 GB`). Added `/storage/sdcard` alias to `TelemetryParser.parseAndroidDf` for API 19. |
+| 2026-12-27 | **M3.1 KitKat audit findings** | Target base stays KitKat/CM11 (low_ram, 70 MB lower active RAM). system.img is raw ext4 (copy per slot for M3.2). Image is hybrid ODEX: .odex present plus classes.dex in every archive, so baksmali works directly; delete sibling .odex after patching. Remap Left key via qwerty.kl key 139. CheckJNI is on; disable in M3.3. goldfish has no zram or swap, so zram/LZO is queued for the M5 2.6.35.7 kernel. |

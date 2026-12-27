@@ -180,8 +180,20 @@ Cold-start brief for a new AI agent. Read this file first, then [PROJECT_STATUS.
   - **Disk usage:** `..\artifacts\` = **`3,500.81 MB (3.419 GB)`** (`9.96 GB` free on `C:\`; `downloads_m24\` deleted).
   - **Verified gates:** `flutter analyze` (`No issues found!`), `flutter test` (`49/49` passed), `flutter build windows --debug` (succeeded), `ORPHAN_EMU=NONE`.
 
-## 11. Exact Next Atomic Step (M3.1)
+## 11. Completed in M3.1 (Deep KitKat Audit & Blueprint)
 
-1. Decide target ROM base (**ICS / CM9 Beta 5.1 MTD** vs **KitKat / CM11 Final MTD**) weighing KitKat's lower RAM (`ro.config.low_ram=true`, `70.7 MB` active vs `105.5 MB`) against ICS's smaller `/system` footprint (`161 MB` vs `261.9 MB`).
-2. Clone the chosen baseline slot in the Workbench (`Slots & Checkpoints` -> `Clone`) before applying any modifications, then draft the M3 under-the-hood optimization blueprint (debloat list, LowMemoryKiller & Dalvik tuning, updated CA certificates, static ARMv6 TLS 1.3 local proxy, `/sd-ext` offloading, and automated ARMv6+VFP instruction verification gate).
-3. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.
+- Script: `scripts/audit_kitkat.ps1` (read-only; raw dumps to `..\artifacts\audits\m3_1_raw\`, outside Git). Report: [docs/m3_audit_kitkat.md](docs/m3_audit_kitkat.md).
+- **Gotcha:** an emulator started by `launch_emu.ps1` died when the launching shell session ended. Launch and run the audit in one PowerShell command line. KitKat registers as `emulator-5554`; do not also `adb connect 127.0.0.1:5555`.
+- **ODEX status: hybrid.** `92` `.odex` files (framework 34, priv-app 22, app 36) and `classes.dex` still inside every probed jar/apk. No deodex step; baksmali the in-archive dex, delete the sibling `.odex` after patching, and remove dependent `.odex` files when patching boot-classpath jars.
+- **`system.img`:** `576,716,800 B` (550 MiB), raw non-sparse ext4 (`0xEF53`, 4096 B blocks).
+- **Top RAM:** `system` 16,928 kB, `zygote` 16,637, `com.android.systemui` 15,842, `com.android.launcher` 11,012, `com.android.phone` 7,745 (PSS). Used RAM `105,438 kB`. Idle extras: `MediaPlaybackService`, `printspooler`.
+- **Keylayout:** `qwerty2` (`/dev/input/event0`) loads `/system/usr/keylayout/qwerty.kl`. `key 139 MENU WAKE_DROPPED` is the Left-key remap target (`APP_SWITCH`). `Generic.kl` has the same line for virtual devices.
+- **Telephony:** `settings get global preferred_network_mode` = `0`; no `ro.telephony.*` or `telephony.lteOn*` props; APKs are `/system/priv-app/TeleService.apk` and `Settings.apk` (no `Phone.apk`).
+- **Other:** `156` CA certs; `ro.kernel.android.checkjni=1`; no zram/swap in goldfish kernel `3.4.0`; no CM11 ZIP in `..\artifacts\downloads\`.
+
+## 12. Exact Next Atomic Step (M3.2)
+
+1. Clone `tassve_kk_base` to `tassve_kk_mod` with an isolated writable copy of `system.img` (never touch the shared base image).
+2. Build a surgical benchmark and crash harness (boot time, PSS, `dumpsys meminfo`, logcat fatal scan) reusing `scripts/audit_kitkat.ps1`.
+3. Set up and verify the Java/apktool/baksmali/smali toolchain under `tools/` (gitignored; check JDK 26 compatibility).
+4. Keep `..\backups\`, `..\artifacts\downloads\`, and `C:\Users\Un9\AppData\Local\Android\Sdk` untouched, and keep `emulator-ui/pubspec.yaml` dependency-free.
